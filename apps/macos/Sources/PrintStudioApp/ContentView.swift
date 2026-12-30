@@ -64,9 +64,9 @@ struct ContentView: View {
             }
 
             ToolbarItem(placement: .principal) {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     TextField("https://exemplo.com", text: $vm.urlText)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.plain)
                         .frame(minWidth: 260, idealWidth: 360, maxWidth: 460)
                         .focused($urlFocused)
                         .onSubmit {
@@ -77,10 +77,13 @@ struct ContentView: View {
                         vm.loadUrlInPreview()
                     } label: {
                         Image(systemName: "arrow.turn.down.left")
+                            .padding(.horizontal, 4)
                     }
+                    .buttonStyle(.plain)
                     .help("Carregar URL no preview")
                     .disabled(vm.urlText.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
+                .padding(.horizontal, 10)
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
@@ -90,32 +93,39 @@ struct ContentView: View {
                     Text("3×").tag(UInt8(3))
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 102)
+                .frame(minWidth: 128)
+                .padding(.horizontal, 6)
                 .help("Escala (DPI)")
 
-                Toggle(isOn: Binding(
-                    get: { vm.selectedThemes.contains("dark") },
-                    set: { _ in vm.toggleTheme("dark") }
-                )) {
-                    Image(systemName: "moon.fill")
-                }
-                .toggleStyle(.button)
-                .help("Tema escuro")
+                HStack(spacing: 4) {
+                    Toggle(isOn: Binding(
+                        get: { vm.selectedThemes.contains("dark") },
+                        set: { _ in vm.toggleTheme("dark") }
+                    )) {
+                        Image(systemName: "moon.fill")
+                            .padding(.horizontal, 4)
+                    }
+                    .toggleStyle(.button)
+                    .help("Tema escuro")
 
-                Toggle(isOn: Binding(
-                    get: { vm.selectedThemes.contains("light") },
-                    set: { _ in vm.toggleTheme("light") }
-                )) {
-                    Image(systemName: "sun.max.fill")
-                }
-                .toggleStyle(.button)
-                .help("Tema claro")
+                    Toggle(isOn: Binding(
+                        get: { vm.selectedThemes.contains("light") },
+                        set: { _ in vm.toggleTheme("light") }
+                    )) {
+                        Image(systemName: "sun.max.fill")
+                            .padding(.horizontal, 4)
+                    }
+                    .toggleStyle(.button)
+                    .help("Tema claro")
 
-                Toggle(isOn: $vm.fullPage) {
-                    Image(systemName: "arrow.up.and.down.text.horizontal")
+                    Toggle(isOn: $vm.fullPage) {
+                        Image(systemName: "arrow.up.and.down.text.horizontal")
+                            .padding(.horizontal, 4)
+                    }
+                    .toggleStyle(.button)
+                    .help("Página completa")
                 }
-                .toggleStyle(.button)
-                .help("Página completa")
+                .padding(.horizontal, 6)
 
                 Picker("Modo", selection: $vm.captureMode) {
                     ForEach(CaptureMode.allCases) { mode in
@@ -123,12 +133,15 @@ struct ContentView: View {
                     }
                 }
                 .pickerStyle(.menu)
+                .fixedSize()
+                .padding(.horizontal, 8)
                 .help("Paralelo (rápido e isolado) ou Ao vivo (estado atual do preview)")
 
                 Button {
                     vm.exportAllZip()
                 } label: {
                     Label(vm.shots.count <= 1 ? "Baixar" : "ZIP (\(vm.shots.count))", systemImage: "arrow.down.circle")
+                        .padding(.horizontal, 4)
                 }
                 .disabled(vm.shots.isEmpty)
 
@@ -137,6 +150,7 @@ struct ContentView: View {
                         vm.cancelCapture()
                     } label: {
                         Label("\(vm.progressDone)/\(vm.progressTotal)", systemImage: "stop.circle.fill")
+                            .padding(.horizontal, 4)
                     }
                     .tint(.red)
                     .help("Cancelar captura (⌘.)")
@@ -145,6 +159,7 @@ struct ContentView: View {
                         vm.startCapture()
                     } label: {
                         Label("Capturar · \(vm.jobCount)", systemImage: "camera.shutter.button")
+                            .padding(.horizontal, 4)
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(!vm.canCapture)
