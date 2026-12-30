@@ -1,0 +1,47 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ps-core",
+    "crates/ps-imaging",
+    "crates/ps-cdp",
+    "crates/ps-ffi",
+    "crates/ps-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["Yan Vancelis <yanvancelis@gmail.com>"]
+license = "MIT"
+
+[workspace.dependencies]
+ps-core = { path = "crates/ps-core" }
+ps-imaging = { path = "crates/ps-imaging" }
+ps-cdp = { path = "crates/ps-cdp" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+url = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "fs", "net"] }
+tokio-util = "0.7"
+tokio-tungstenite = "0.26"
+futures-util = "0.3"
+base64 = "0.22"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg"] }
+fast_image_resize = { version = "5", features = ["image"] }
+oxipng = { version = "9", default-features = false, features = ["parallel", "zopfli"] }
+zip = { version = "2", default-features = false }
+clap = { version = "4", features = ["derive"] }
+uniffi = { version = "0.28", features = ["cli", "tokio"] }
+percent-encoding = "2"
+chrono = { version = "0.4", features = ["clock"] }
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+opt-level = 3

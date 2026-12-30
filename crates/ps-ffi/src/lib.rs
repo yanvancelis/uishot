@@ -1,0 +1,563 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use ps_cdp::{capture_batch, discover_browser, probe_browser_version, LiveFrame, LiveSession};
+use ps_core::{
+    assert_capture_url, default_presets, normalize_url, CaptureEvent, CaptureRequest, OutputFormat,
+    PrintScale, PrintTheme,
+};
+use ps_imaging::create_zip_from_files;
+use tokio::runtime::Runtime;
+use tokio::sync::Mutex as AsyncMutex;
+use tokio_util::sync::CancellationToken;
+
+uniffi::setup_scaffolding!();
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum FfiError {
+    #[error("{message}")]
+    Message { message: String },
+}
+
+impl From<String> for FfiError {
+    fn from(message: String) -> Self {
+        Self::Message { message }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiPreset {
+    pub id: String,
+    pub label: String,
+    pub hint: String,
+    pub width: u32,
+    pub height: u32,
+    pub mobile: bool,
+    pub group: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiCaptureRequest {
+    pub url: String,
+    pub preset_ids: Vec<String>,
+    pub themes: Vec<String>,
+    pub scale: u8,
+    pub wait_ms: u64,
+    pub full_page: bool,
+    pub open_selector: Option<String>,
+    pub cookie_header: Option<String>,
+    pub format: String,
+    pub optimize_png: bool,
+    pub concurrency: u32,
+    pub output_dir: Option<String>,
+    pub inherit_live_cookies: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiCapturedShot {
+    pub filename: String,
+    pub file_path: String,
+    pub thumbnail_path: String,
+    pub mime: String,
+    pub preset_id: String,
+    pub theme: String,
+    pub scale: u8,
+    pub css_width: u32,
+    pub css_height: u32,
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    pub bytes_len: u64,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum FfiCaptureEvent {
+    Start {
+        total: u32,
+        engine: String,
+    },
+    Progress {
+        index: u32,
+        total: u32,
+        done: u32,
+        preset_id: String,
+        theme: String,
+        label: String,
+    },
+    Shot {
+        index: u32,
+        total: u32,
+        done: u32,
+        preset_id: String,
+        theme: String,
+        label: String,
+        shot: FfiCapturedShot,
+    },
+    Done {
+        total: u32,
+        done: u32,
+        elapsed_ms: u64,
+        engine: String,
+        output_dir: String,
+    },
+    Cancelled {
+        done: u32,
+        total: u32,
+    },
+    Error {
+        error: String,
+    },
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiZipEntry {
+    pub filename: String,
+    pub file_path: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiLiveFrame {
+    pub jpeg_data: Vec<u8>,
+    pub css_width: u32,
+    pub css_height: u32,
+    pub current_url: String,
+}
+
+#[uniffi::export(callback_interface)]
+pub trait CaptureEventListener: Send + Sync {
+    fn on_event(&self, event: FfiCaptureEvent);
+}
+
+#[uniffi::export(callback_interface)]
+pub trait LiveFrameListener: Send + Sync {
+    fn on_frame(&self, frame: FfiLiveFrame);
+}
+
+fn map_event(event: CaptureEvent) -> FfiCaptureEvent {
+    match event {
+        CaptureEvent::Start { total, engine } => FfiCaptureEvent::Start {
+            total: total as u32,
+            engine,
+        },
+        CaptureEvent::Progress {
+            index,
+            total,
+            done,
+            preset_id,
+            theme,
+            label,
+        } => FfiCaptureEvent::Progress {
+            index: index as u32,
+            total: total as u32,
+            done: done as u32,
+            preset_id,
+            theme: theme.as_str().to_string(),
+            label,
+        },
+        CaptureEvent::Shot {
+            index,
+            total,
+            done,
+            preset_id,
+            theme,
+            label,
+            shot,
+        } => FfiCaptureEvent::Shot {
+            index: index as u32,
+            total: total as u32,
+            done: done as u32,
+            preset_id,
+            theme: theme.as_str().to_string(),
+            label,
+            shot: FfiCapturedShot {
+                filename: shot.filename,
+                file_path: shot.file_path,
+                thumbnail_path: shot.thumbnail_path,
+                mime: shot.mime,
+                preset_id: shot.preset_id,
+                theme: shot.theme.as_str().to_string(),
+                scale: shot.scale,
+                css_width: shot.css_width,
+                css_height: shot.css_height,
+                pixel_width: shot.pixel_width,
+                pixel_height: shot.pixel_height,
+                bytes_len: shot.bytes_len,
+                elapsed_ms: shot.elapsed_ms,
+            },
+        },
+        CaptureEvent::Done {
+            total,
+            done,
+            elapsed_ms,
+            engine,
+            output_dir,
+        } => FfiCaptureEvent::Done {
+            total: total as u32,
+            done: done as u32,
+            elapsed_ms,
+            engine,
+            output_dir,
+        },
+        CaptureEvent::Cancelled { done, total } => FfiCaptureEvent::Cancelled {
+            done: done as u32,
+            total: total as u32,
+        },
+        CaptureEvent::Error { error } => FfiCaptureEvent::Error { error },
+    }
+}
+
+fn convert_request(req: &FfiCaptureRequest) -> Result<CaptureRequest, FfiError> {
+    let normalized = normalize_url(&req.url);
+    let url = assert_capture_url(&normalized, None)
+        .map_err(|e| FfiError::Message { message: e.to_string() })?;
+    let scale = PrintScale::new(req.scale)
+        .map_err(|e| FfiError::Message { message: e.to_string() })?;
+    let format = OutputFormat::parse(&req.format).unwrap_or(OutputFormat::Png);
+    let themes: Vec<PrintTheme> = req
+        .themes
+        .iter()
+        .filter_map(|t| PrintTheme::parse(t))
+        .collect();
+
+    Ok(CaptureRequest {
+        url: url.to_string(),
+        preset_ids: req.preset_ids.clone(),
+        themes,
+        scale,
+        wait_ms: req.wait_ms,
+        full_page: req.full_page,
+        open_selector: req.open_selector.clone(),
+        cookie_header: req.cookie_header.clone(),
+        format,
+        optimize_png: req.optimize_png,
+        concurrency: req.concurrency.clamp(1, 6) as usize,
+        output_dir: req.output_dir.as_deref().map(PathBuf::from),
+    })
+}
+
+#[derive(uniffi::Object)]
+pub struct PrintStudioEngine {
+    rt: Runtime,
+    active_jobs: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    live_session: Arc<AsyncMutex<Option<Arc<LiveSession>>>>,
+}
+
+#[uniffi::export]
+impl PrintStudioEngine {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .worker_threads(4)
+            .build()
+            .expect("Falha ao criar runtime Tokio do Print Studio");
+
+        Arc::new(Self {
+            rt,
+            active_jobs: Arc::new(Mutex::new(HashMap::new())),
+            live_session: Arc::new(AsyncMutex::new(None)),
+        })
+    }
+
+    pub fn detect_browser(&self) -> Option<String> {
+        let bin = discover_browser()?;
+        let version = probe_browser_version(&bin).unwrap_or_default();
+        if version.is_empty() {
+            Some(bin.name)
+        } else {
+            Some(format!("{} ({})", bin.name, version))
+        }
+    }
+
+    pub fn list_presets(&self) -> Vec<FfiPreset> {
+        default_presets()
+            .into_iter()
+            .map(|p| FfiPreset {
+                id: p.id,
+                label: p.label,
+                hint: p.hint,
+                width: p.width,
+                height: p.height,
+                mobile: p.mobile,
+                group: p.group.as_str().to_string(),
+            })
+            .collect()
+    }
+
+    pub fn start_batch(
+        &self,
+        request: FfiCaptureRequest,
+        listener: Box<dyn CaptureEventListener>,
+    ) -> String {
+        let job_id = uuid::Uuid::new_v4().to_string();
+        let cancel = CancellationToken::new();
+        {
+            self.active_jobs
+                .lock()
+                .unwrap()
+                .insert(job_id.clone(), cancel.clone());
+        }
+
+        let listener: Arc<dyn CaptureEventListener> = Arc::from(listener);
+        let jobs = Arc::clone(&self.active_jobs);
+        let live_holder = Arc::clone(&self.live_session);
+        let job_id_bg = job_id.clone();
+
+        self.rt.spawn(async move {
+            let core_req = match convert_request(&request) {
+                Ok(r) => r,
+                Err(err) => {
+                    listener.on_event(FfiCaptureEvent::Error {
+                        error: err.to_string(),
+                    });
+                    jobs.lock().unwrap().remove(&job_id_bg);
+                    return;
+                }
+            };
+
+            let extra_cookies = if request.inherit_live_cookies {
+                let maybe_live = live_holder.lock().await.clone();
+                if let Some(live) = maybe_live {
+                    live.export_cookies().await
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            };
+
+            let cb = {
+                let listener = Arc::clone(&listener);
+                Arc::new(move |evt: CaptureEvent| {
+                    listener.on_event(map_event(evt));
+                })
+            };
+
+            let _ = capture_batch(core_req, extra_cookies, cancel, cb).await;
+            jobs.lock().unwrap().remove(&job_id_bg);
+        });
+
+        job_id
+    }
+
+    pub fn live_capture_batch(
+        &self,
+        request: FfiCaptureRequest,
+        listener: Box<dyn CaptureEventListener>,
+    ) -> String {
+        let job_id = uuid::Uuid::new_v4().to_string();
+        let cancel = CancellationToken::new();
+        {
+            self.active_jobs
+                .lock()
+                .unwrap()
+                .insert(job_id.clone(), cancel.clone());
+        }
+
+        let listener: Arc<dyn CaptureEventListener> = Arc::from(listener);
+        let jobs = Arc::clone(&self.active_jobs);
+        let live_holder = Arc::clone(&self.live_session);
+        let job_id_bg = job_id.clone();
+
+        self.rt.spawn(async move {
+            let maybe_live = live_holder.lock().await.clone();
+            let Some(live) = maybe_live else {
+                listener.on_event(FfiCaptureEvent::Error {
+                    error: "Preview ao vivo não está ativo. Carregue uma URL primeiro.".into(),
+                });
+                jobs.lock().unwrap().remove(&job_id_bg);
+                return;
+            };
+
+            let core_req = match convert_request(&request) {
+                Ok(r) => r,
+                Err(err) => {
+                    listener.on_event(FfiCaptureEvent::Error {
+                        error: err.to_string(),
+                    });
+                    jobs.lock().unwrap().remove(&job_id_bg);
+                    return;
+                }
+            };
+
+            let cb = {
+                let listener = Arc::clone(&listener);
+                Arc::new(move |evt: CaptureEvent| {
+                    listener.on_event(map_event(evt));
+                })
+            };
+
+            let _ = live.capture_live_batch(core_req, cancel, cb).await;
+            jobs.lock().unwrap().remove(&job_id_bg);
+        });
+
+        job_id
+    }
+
+    pub fn cancel_batch(&self, job_id: String) {
+        if let Some(tok) = self.active_jobs.lock().unwrap().get(&job_id) {
+            tok.cancel();
+        }
+    }
+
+    pub fn export_zip(&self, entries: Vec<FfiZipEntry>, dest_path: String) -> Result<u64, FfiError> {
+        let pairs: Vec<(String, PathBuf)> = entries
+            .into_iter()
+            .map(|e| (e.filename, PathBuf::from(e.file_path)))
+            .collect();
+        create_zip_from_files(&pairs, PathBuf::from(dest_path).as_path())
+            .map_err(|e| FfiError::Message { message: e.to_string() })
+    }
+
+    pub fn live_open(
+        &self,
+        url: String,
+        width: u32,
+        height: u32,
+        mobile: bool,
+        theme: String,
+        frame_listener: Box<dyn LiveFrameListener>,
+    ) -> Result<(), FfiError> {
+        let normalized = normalize_url(&url);
+        let parsed = assert_capture_url(&normalized, None)
+            .map_err(|e| FfiError::Message { message: e.to_string() })?;
+        let parsed_theme = PrintTheme::parse(&theme).unwrap_or(PrintTheme::Dark);
+        let listener: Arc<dyn LiveFrameListener> = Arc::from(frame_listener);
+
+        let holder = Arc::clone(&self.live_session);
+        self.rt.block_on(async move {
+            let mut guard = holder.lock().await;
+            if let Some(old) = guard.take() {
+                if let Ok(owned) = Arc::try_unwrap(old) {
+                    owned.close().await;
+                }
+            }
+
+            let on_frame = Arc::new(move |frame: LiveFrame| {
+                listener.on_frame(FfiLiveFrame {
+                    jpeg_data: frame.data,
+                    css_width: frame.css_width,
+                    css_height: frame.css_height,
+                    current_url: frame.current_url,
+                });
+            });
+
+            let session = LiveSession::open(
+                parsed.as_str(),
+                width,
+                height,
+                mobile,
+                parsed_theme,
+                on_frame,
+            )
+            .await
+            .map_err(|e| FfiError::Message { message: e.to_string() })?;
+
+            *guard = Some(Arc::new(session));
+            Ok(())
+        })
+    }
+
+    pub fn live_navigate(&self, url: String) -> Result<(), FfiError> {
+        let normalized = normalize_url(&url);
+        let parsed = assert_capture_url(&normalized, None)
+            .map_err(|e| FfiError::Message { message: e.to_string() })?;
+        let holder = Arc::clone(&self.live_session);
+        self.rt.block_on(async move {
+            let maybe = holder.lock().await.clone();
+            if let Some(live) = maybe {
+                live.navigate(parsed.as_str())
+                    .await
+                    .map_err(|e| FfiError::Message { message: e.to_string() })?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn live_reload(&self) {
+        let holder = Arc::clone(&self.live_session);
+        self.rt.spawn(async move {
+            if let Some(live) = holder.lock().await.clone() {
+                let _ = live.reload().await;
+            }
+        });
+    }
+
+    pub fn live_go_back(&self) {
+        let holder = Arc::clone(&self.live_session);
+        self.rt.spawn(async move {
+            if let Some(live) = holder.lock().await.clone() {
+                let _ = live.go_back().await;
+            }
+        });
+    }
+
+    pub fn live_go_forward(&self) {
+        let holder = Arc::clone(&self.live_session);
+        self.rt.spawn(async move {
+            if let Some(live) = holder.lock().await.clone() {
+                let _ = live.go_forward().await;
+            }
+        });
+    }
+
+    pub fn live_resize(&self, width: u32, height: u32, mobile: bool) {
+        let holder = Arc::clone(&self.live_session);
+        self.rt.spawn(async move {
+            if let Some(live) = holder.lock().await.clone() {
+                let _ = live.resize(width, height, mobile).await;
+            }
+        });
+    }
+
+    pub fn live_set_theme(&self, theme: String) {
+        let parsed = PrintTheme::parse(&theme).unwrap_or(PrintTheme::Dark);
+        let holder = Arc::clone(&self.live_session);
+        self.rt.spawn(async move {
+            if let Some(live) = holder.lock().await.clone() {
+                let _ = live.set_theme(parsed).await;
+            }
+        });
+    }
+
+    pub fn live_mouse(&self, event_type: String, x: f64, y: f64, button: String, click_count: u32) {
+        let holder = Arc::clone(&self.live_session);
+        self.rt.spawn(async move {
+            if let Some(live) = holder.lock().await.clone() {
+                let _ = live
+                    .dispatch_mouse(&event_type, x, y, &button, click_count)
+                    .await;
+            }
+        });
+    }
+
+    pub fn live_wheel(&self, x: f64, y: f64, dx: f64, dy: f64) {
+        let holder = Arc::clone(&self.live_session);
+        self.rt.spawn(async move {
+            if let Some(live) = holder.lock().await.clone() {
+                let _ = live.dispatch_wheel(x, y, dx, dy).await;
+            }
+        });
+    }
+
+    pub fn live_key(&self, event_type: String, text: String, key: String) {
+        let holder = Arc::clone(&self.live_session);
+        self.rt.spawn(async move {
+            if let Some(live) = holder.lock().await.clone() {
+                let _ = live.dispatch_key(&event_type, &text, &key).await;
+            }
+        });
+    }
+
+    pub fn live_close(&self) {
+        let holder = Arc::clone(&self.live_session);
+        self.rt.block_on(async move {
+            if let Some(old) = holder.lock().await.take() {
+                if let Ok(owned) = Arc::try_unwrap(old) {
+                    owned.close().await;
+                }
+            }
+        });
+    }
+}

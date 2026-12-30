@@ -1,0 +1,80 @@
+use std::fs;
+use std::io::Cursor;
+
+use image::{ImageFormat, Rgba, RgbaImage};
+use ps_core::OutputFormat;
+use ps_imaging::{
+    create_zip_from_files, encode_output, generate_thumbnail_webp, read_png_dimensions,
+    stitch_vertical_pngs,
+};
+
+fn sample_png(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
+    let img = RgbaImage::from_pixel(width, height, Rgba(color));
+    let mut out = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut out, ImageFormat::Png)
+        .unwrap();
+    out.into_inner()
+}
+
+#[test]
+fn ihdr_dimensions_match_without_decoding() {
+    let raw = sample_png(123, 45, [10, 120, 240, 255]);
+    assert_eq!(read_png_dimensions(&raw), Some((123, 45)));
+    assert_eq!(read_png_dimensions(b"not-a-png"), None);
+}
+
+#[test]
+fn encode_png_and_webp_and_thumbnail() {
+    let raw = sample_png(800, 400, [30, 30, 35, 255]);
+    let (png_out, png_mime) = encode_output(&raw, OutputFormat::Png, true).unwrap();
+    assert_eq!(png_mime, "image/png");
+    assert_eq!(read_png_dimensions(&png_out), Some((800, 400)));
+
+    let (webp_out, webp_mime) = encode_output(&raw, OutputFormat::Webp, false).unwrap();
+    assert_eq!(webp_mime, "image/webp");
+    assert!(webp_out.starts_with(b"RIFF"));
+
+    let thumb = generate_thumbnail_webp(&raw, 200).unwrap();
+    let decoded = image::load_from_memory_with_format(&thumb, ImageFormat::WebP).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (200, 100));
+}
+
+#[test]
+fn zip_archive_stores_and_deduplicates_filenames() {
+    let dir = std::env::temp_dir().join(format!("ps-imaging-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let p1 = dir.join("a.png");
+    let p2 = dir.join("b.png");
+    fs::write(&p1, sample_png(10, 10, [255, 0, 0, 255])).unwrap();
+    fs::write(&p2, sample_png(10, 10, [0, 255, 0, 255])).unwrap();
+
+    let zip_path = dir.join("out.zip");
+    let size = create_zip_from_files(
+        &[("shot.png".into(), p1), ("shot.png".into(), p2)],
+        &zip_path,
+    )
+    .unwrap();
+    assert!(size > 0);
+
+    let archive_file = fs::File::open(&zip_path).unwrap();
+    let mut archive = zip::ZipArchive::new(archive_file).unwrap();
+    assert_eq!(archive.len(), 2);
+    let names: Vec<String> = (0..archive.len())
+        .map(|i| archive.by_index(i).unwrap().name().to_string())
+        .collect();
+    assert!(names.contains(&"shot.png".to_string()));
+    assert!(names.contains(&"shot_2.png".to_string()));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stitch_combines_vertical_tiles() {
+    let t1 = sample_png(50, 20, [255, 0, 0, 255]);
+    let t2 = sample_png(50, 30, [0, 0, 255, 255]);
+    let stitched = stitch_vertical_pngs(&[t1, t2]).unwrap();
+    assert_eq!(read_png_dimensions(&stitched), Some((50, 50)));
+}

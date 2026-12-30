@@ -1,0 +1,28 @@
+# Rust
+/target
+**/*.rs.bk
+Cargo.lock.bak
+
+# Swift / macOS
+apps/macos/.build/
+apps/macos/.swiftpm/
+apps/macos/Sources/PrintStudioFFI/
+apps/macos/Sources/CPrintStudioFFI/
+apps/macos/Frameworks/
+*.xcuserstate
+*.xcuserdata
+
+# Build outputs
+/dist/
+/shots/
+/out/
+
+# Generated / temporary
+.DS_Store
+*.log
+*.tmp
+.cache/
+
+# IDE
+.vscode/
+.idea/
