@@ -667,6 +667,10 @@ impl LiveSession {
         })
     }
 
+    pub fn is_alive(&self) -> bool {
+        !self.conn.is_closed()
+    }
+
     pub async fn close(mut self) {
         if let Some(task) = self.screencast_task.take() {
             task.abort();

@@ -143,6 +143,7 @@ pub struct BrowserProcess {
     pub ws_url: String,
     profile_dir: PathBuf,
     cleanup_profile: bool,
+    stderr_drain: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl BrowserProcess {
@@ -193,13 +194,13 @@ impl BrowserProcess {
             .take()
             .ok_or_else(|| CdpError::Launch("Sem stderr para ler porta CDP".into()))?;
 
-        let ws_url = tokio::time::timeout(Duration::from_secs(15), async move {
+        let (ws_url, mut lines) = tokio::time::timeout(Duration::from_secs(15), async move {
             let mut reader = BufReader::new(stderr).lines();
             while let Some(line) = reader.next_line().await.map_err(|e| CdpError::Launch(e.to_string()))? {
                 if let Some(pos) = line.find("DevTools listening on ") {
                     let url = line[pos + "DevTools listening on ".len()..].trim().to_string();
                     if url.starts_with("ws://") || url.starts_with("wss://") {
-                        return Ok(url);
+                        return Ok((url, reader));
                     }
                 }
             }
@@ -210,15 +211,24 @@ impl BrowserProcess {
         .await
         .map_err(|_| CdpError::Launch("Timeout aguardando DevTools listening URL".into()))??;
 
+        // Mantém o pipe de stderr aberto e drenado para evitar SIGPIPE no Chromium.
+        let stderr_drain = tokio::spawn(async move {
+            while let Ok(Some(_)) = lines.next_line().await {}
+        });
+
         Ok(Self {
             child,
             ws_url,
             profile_dir,
             cleanup_profile,
+            stderr_drain: Some(stderr_drain),
         })
     }
 
     pub async fn shutdown(mut self) {
+        if let Some(task) = self.stderr_drain.take() {
+            task.abort();
+        }
         let _ = self.child.kill().await;
         let _ = self.child.wait().await;
         if self.cleanup_profile {
@@ -229,6 +239,9 @@ impl BrowserProcess {
 
 impl Drop for BrowserProcess {
     fn drop(&mut self) {
+        if let Some(task) = self.stderr_drain.take() {
+            task.abort();
+        }
         let _ = self.child.start_kill();
         if self.cleanup_profile {
             let _ = fs::remove_dir_all(&self.profile_dir);

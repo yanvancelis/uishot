@@ -1,13 +1,14 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{connect_async, WebSocketStream};
+use tokio_tungstenite::{connect_async_with_config, WebSocketStream};
 use tokio_util::sync::CancellationToken;
 
 use crate::CdpError;
@@ -28,14 +29,23 @@ pub struct CdpConnection {
     pending: PendingMap,
     next_id: Arc<AtomicU64>,
     events_tx: broadcast::Sender<CdpEvent>,
+    closed: Arc<AtomicBool>,
 }
 
 impl CdpConnection {
     pub async fn connect(ws_url: &str) -> Result<Self, CdpError> {
-        let (ws_stream, _) = connect_async(ws_url)
+        // Sem limite artificial de 16 MiB/frame para screenshots Retina full-page em Base64.
+        let config = WebSocketConfig::default()
+            .max_message_size(None)
+            .max_frame_size(None);
+        let (ws_stream, _) = connect_async_with_config(ws_url, Some(config), false)
             .await
             .map_err(|e| CdpError::WebSocket(e.to_string()))?;
         Ok(Self::from_stream(ws_stream))
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
     }
 
     fn from_stream<S>(stream: WebSocketStream<S>) -> Self
@@ -46,11 +56,14 @@ impl CdpConnection {
         let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
         let (events_tx, _) = broadcast::channel::<CdpEvent>(512);
+        let closed = Arc::new(AtomicBool::new(false));
 
         // Writer task
+        let closed_writer = Arc::clone(&closed);
         tokio::spawn(async move {
             while let Some(msg) = rx.recv().await {
                 if sink.send(msg).await.is_err() {
+                    closed_writer.store(true, Ordering::Release);
                     break;
                 }
             }
@@ -59,14 +72,28 @@ impl CdpConnection {
         // Reader task
         let pending_reader = Arc::clone(&pending);
         let events_reader = events_tx.clone();
+        let tx_pong = tx.clone();
+        let closed_reader = Arc::clone(&closed);
         tokio::spawn(async move {
-            while let Some(Ok(msg)) = source.next().await {
+            let mut close_reason: Option<String> = None;
+            while let Some(item) = source.next().await {
+                let msg = match item {
+                    Ok(m) => m,
+                    Err(ws_err) => {
+                        close_reason = Some(ws_err.to_string());
+                        break;
+                    }
+                };
                 let text = match msg {
                     Message::Text(t) => t.to_string(),
                     Message::Binary(b) => match String::from_utf8(b.to_vec()) {
                         Ok(s) => s,
                         Err(_) => continue,
                     },
+                    Message::Ping(payload) => {
+                        let _ = tx_pong.send(Message::Pong(payload));
+                        continue;
+                    }
                     Message::Close(_) => break,
                     _ => continue,
                 };
@@ -107,10 +134,15 @@ impl CdpConnection {
                 }
             }
 
+            closed_reader.store(true, Ordering::Release);
             // Desbloqueia chamadas pendentes ao encerrar o socket.
             let mut map = pending_reader.lock().await;
             for (_, tx) in map.drain() {
-                let _ = tx.send(Err(CdpError::Disconnected));
+                let err = match &close_reason {
+                    Some(reason) => CdpError::WebSocket(reason.clone()),
+                    None => CdpError::Disconnected,
+                };
+                let _ = tx.send(Err(err));
             }
         });
 
@@ -119,6 +151,7 @@ impl CdpConnection {
             pending,
             next_id: Arc::new(AtomicU64::new(1)),
             events_tx,
+            closed,
         }
     }
 

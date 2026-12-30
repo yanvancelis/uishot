@@ -78,3 +78,12 @@ fn stitch_combines_vertical_tiles() {
     let stitched = stitch_vertical_pngs(&[t1, t2]).unwrap();
     assert_eq!(read_png_dimensions(&stitched), Some((50, 50)));
 }
+
+#[test]
+fn ultra_tall_thumbnail_crops_top_within_webp_limit() {
+    let tall = sample_png(780, 20_000, [20, 20, 24, 255]);
+    let thumb = generate_thumbnail_webp(&tall, 640).unwrap();
+    let decoded = image::load_from_memory_with_format(&thumb, ImageFormat::WebP).unwrap();
+    assert!(decoded.width() <= 640);
+    assert!(decoded.height() <= 1280);
+}

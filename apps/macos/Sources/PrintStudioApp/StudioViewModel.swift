@@ -160,10 +160,12 @@ final class StudioViewModel {
         if isLiveActive {
             do {
                 try engine.liveNavigate(url: raw)
+                return
             } catch {
-                errorMessage = error.localizedDescription
+                // Sessão anterior caiu — reabre automaticamente abaixo.
+                isLiveActive = false
+                engine.liveClose()
             }
-            return
         }
 
         guard let preset = presets.first(where: { $0.id == previewPresetId }) ?? presets.first else {

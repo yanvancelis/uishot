@@ -282,7 +282,7 @@ async fn capture_raw_shot(
             Some(session_id),
             "Page.captureScreenshot",
             params,
-            Duration::from_secs(45),
+            Duration::from_secs(90),
             Some(cancel),
         )
         .await?;
