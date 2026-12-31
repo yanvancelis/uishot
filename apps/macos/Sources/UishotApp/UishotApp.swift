@@ -32,8 +32,11 @@ struct UishotApp: App {
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1180, height: 740)
         .commands {
-            // uishot → Verificar Atualizações & Opções Avançadas
-            CommandGroup(after: .appInfo) {
+            // uishot → Sobre o uishot & Verificar Atualizações
+            CommandGroup(replacing: .appInfo) {
+                Button("Sobre o uishot") {
+                    showAboutPanel()
+                }
                 Button("Verificar Atualizações…") {
                     vm.showAdvancedSheet = true
                     vm.checkForUpdates(manual: true)
@@ -406,5 +409,72 @@ struct UishotApp: App {
                 .disabled(vm.shots.isEmpty)
             }
         }
+    }
+
+    @MainActor
+    private func showAboutPanel() {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineSpacing = 2
+
+        let credits = NSMutableAttributedString(
+            string: "Um capturador de prints de grande qualidade\n\n",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+                .foregroundColor: NSColor.labelColor,
+                .paragraphStyle: paragraph,
+            ]
+        )
+
+        credits.append(
+            NSAttributedString(
+                string: "Software livre sob licença ",
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 11),
+                    .foregroundColor: NSColor.secondaryLabelColor,
+                    .paragraphStyle: paragraph,
+                ]
+            )
+        )
+
+        credits.append(
+            NSAttributedString(
+                string: "GNU GPL v3.0",
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                    .link: URL(string: "https://github.com/yanvancelis/uishot/blob/main/LICENSE")!,
+                    .paragraphStyle: paragraph,
+                ]
+            )
+        )
+
+        credits.append(
+            NSAttributedString(
+                string: ", distribuído sem garantias.\n",
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 11),
+                    .foregroundColor: NSColor.secondaryLabelColor,
+                    .paragraphStyle: paragraph,
+                ]
+            )
+        )
+
+        credits.append(
+            NSAttributedString(
+                string: "github.com/yanvancelis/uishot",
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 11),
+                    .link: URL(string: "https://github.com/yanvancelis/uishot")!,
+                    .paragraphStyle: paragraph,
+                ]
+            )
+        )
+
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationName: "uishot",
+            .credits: credits,
+            NSApplication.AboutPanelOptionKey(rawValue: "Copyright"):
+                "Copyright © 2026 Yan Vancelis. Licença GNU GPL v3.0.",
+        ])
     }
 }
