@@ -17,19 +17,12 @@ struct PresetSidebarView: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 8)
 
-                        Picker(
-                            "Escala",
+                        ScaleSegmentedControl(
                             selection: Binding(
                                 get: { vm.scale },
                                 set: { vm.setScale($0) }
                             )
-                        ) {
-                            Text("1x").tag(UInt8(1))
-                            Text("2x").tag(UInt8(2))
-                            Text("3x").tag(UInt8(3))
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
+                        )
                         .padding(.horizontal, 8)
 
                         Text(vm.scaleHint)
@@ -281,6 +274,49 @@ struct PresetSidebarView: View {
         case "desktop-app": return "desktopcomputer"
         default: return "rectangle"
         }
+    }
+}
+
+private struct ScaleSegmentedControl: View {
+    @Binding var selection: UInt8
+    @Namespace private var activeNamespace
+
+    private let options: [UInt8] = [1, 2, 3]
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.self) { value in
+                let isSelected = selection == value
+                Button {
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                        selection = value
+                    }
+                } label: {
+                    Text("\(value)x")
+                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? .white : .primary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 28)
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.accentColor)
+                                    .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                                    .matchedGeometryEffect(id: "scaleActive", in: activeNamespace)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+            }
+        }
+        .padding(2.5)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.08))
+        )
     }
 }
 
