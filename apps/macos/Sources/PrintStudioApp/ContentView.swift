@@ -57,21 +57,14 @@ struct ContentView: View {
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                HStack(spacing: 8) {
-                    Image(systemName: "globe")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-
-                    TextField("Digite um site ou localhost:3000", text: $vm.urlText)
-                        .textFieldStyle(.plain)
-                        .multilineTextAlignment(urlFocused ? .leading : .center)
-                        .frame(minWidth: 300, idealWidth: 440, maxWidth: 540)
-                        .focused($urlFocused)
-                        .onSubmit {
-                            vm.loadUrlInPreview()
-                        }
-                }
-                .padding(.horizontal, 12)
+                SafariAddressField(
+                    text: $vm.urlText,
+                    placeholder: "Digite um site ou localhost:3000",
+                    isFocused: $urlFocused,
+                    onSubmit: {
+                        vm.loadUrlInPreview()
+                    }
+                )
             }
 
             ToolbarItem(placement: .primaryAction) {
@@ -100,5 +93,71 @@ struct ContentView: View {
         .onChange(of: vm.focusUrlTrigger) { _, _ in
             urlFocused = true
         }
+    }
+}
+
+private struct SafariAddressField: View {
+    @Binding var text: String
+    let placeholder: String
+    var isFocused: FocusState<Bool>.Binding
+    let onSubmit: () -> Void
+
+    var body: some View {
+        let focused = isFocused.wrappedValue
+        ZStack(alignment: focused ? .leading : .center) {
+            // Estado sem foco: globo + URL/placeholder centralizados como no Safari.
+            if !focused {
+                HStack(spacing: 6) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                    Text(text.isEmpty ? placeholder : text)
+                        .font(.system(size: 13))
+                        .foregroundStyle(text.isEmpty ? .secondary : .primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+
+            // Campo real sempre alinhado à esquerda (cursor `|` sempre no início ao lado do globo).
+            HStack(spacing: 8) {
+                Image(systemName: "globe")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .opacity(focused ? 1 : 0)
+
+                ZStack(alignment: .leading) {
+                    if focused && text.isEmpty {
+                        Text(placeholder)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary.opacity(0.45))
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
+                    }
+
+                    TextField("", text: $text)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .multilineTextAlignment(.leading)
+                        .focused(isFocused)
+                        .opacity(focused ? 1 : 0.01)
+                        .onSubmit {
+                            onSubmit()
+                            isFocused.wrappedValue = false
+                        }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minWidth: 300, idealWidth: 440, maxWidth: 540, minHeight: 26)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if !isFocused.wrappedValue {
+                isFocused.wrappedValue = true
+            }
+        }
+        .animation(.easeOut(duration: 0.16), value: focused)
     }
 }
