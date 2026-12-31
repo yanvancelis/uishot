@@ -262,9 +262,14 @@ private struct LocalhostServerRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Circle()
-                    .fill(Color(red: 0x32 / 255.0, green: 0xD7 / 255.0, blue: 0x4B / 255.0))
-                    .frame(width: 8, height: 8)
+                Image(systemName: "terminal")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isHovered ? Color.uishotAccent : Color.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(isHovered ? Color.uishotAccent.opacity(0.14) : Color.primary.opacity(0.06))
+                    )
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(service.title)

@@ -46,43 +46,34 @@ struct ContentView: View {
             }
             .allowsHitTesting(!vm.showCapturesOverlay)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    HStack(spacing: 8) {
-                        HStack(spacing: 2) {
-                            AddressNavButton(
-                                systemName: "chevron.left",
-                                tooltip: "Voltar (⌘[)",
-                                isEnabled: vm.isLiveActive && vm.canGoBack,
-                                action: { vm.goBack() }
-                            )
-                            AddressNavButton(
-                                systemName: "chevron.right",
-                                tooltip: "Avançar (⌘])",
-                                isEnabled: vm.isLiveActive && vm.canGoForward,
-                                action: { vm.goForward() }
-                            )
-                        }
-
-                        SafariAddressField(
-                            text: $vm.urlText,
-                            isEditing: $vm.isEditingAddress,
-                            placeholder: "Digite um site ou localhost:3000",
-                            focusTrigger: vm.focusUrlTrigger,
-                            canReload: !vm.urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                            onSubmit: {
-                                vm.loadUrlInPreview()
-                            },
-                            onReload: {
-                                if vm.isLiveActive {
-                                    vm.reloadPreview()
-                                } else {
-                                    vm.loadUrlInPreview()
-                                }
-                            }
+                ToolbarItem(placement: .navigation) {
+                    HStack(spacing: 2) {
+                        AddressNavButton(
+                            systemName: "chevron.left",
+                            tooltip: "Voltar (⌘[)",
+                            isEnabled: vm.isLiveActive && vm.canGoBack,
+                            action: { vm.goBack() }
+                        )
+                        AddressNavButton(
+                            systemName: "chevron.right",
+                            tooltip: "Avançar (⌘])",
+                            isEnabled: vm.isLiveActive && vm.canGoForward,
+                            action: { vm.goForward() }
                         )
                     }
                     .opacity(vm.showCapturesOverlay ? 0 : 1)
                     .allowsHitTesting(!vm.showCapturesOverlay)
+                }
+
+                if #available(macOS 26.0, *) {
+                    ToolbarItem(placement: .principal) {
+                        addressBarView
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .principal) {
+                        addressBarView
+                    }
                 }
 
                 ToolbarItem(placement: .primaryAction) {
@@ -159,6 +150,52 @@ struct ContentView: View {
             RouteCrawlSheet(vm: vm)
         }
         .tint(.uishotBrand)
+    }
+
+    private var addressBarView: some View {
+        SafariAddressField(
+            text: $vm.urlText,
+            isEditing: $vm.isEditingAddress,
+            placeholder: "Entre em um site ou em um endereço localhost",
+            focusTrigger: vm.focusUrlTrigger,
+            canReload: !vm.urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            onSubmit: {
+                vm.loadUrlInPreview()
+            },
+            onReload: {
+                if vm.isLiveActive {
+                    vm.reloadPreview()
+                } else {
+                    vm.loadUrlInPreview()
+                }
+            }
+        )
+        .opacity(vm.showCapturesOverlay ? 0 : 1)
+        .allowsHitTesting(!vm.showCapturesOverlay)
+    }
+}
+
+private struct AddressBarSurfaceModifier: ViewModifier {
+    let isEditing: Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content
+                .glassEffect(.regular, in: .capsule)
+        } else {
+            content
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.primary.opacity(isEditing ? 0.06 : 0.04))
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            isEditing ? Color.clear : Color.primary.opacity(0.10),
+                            lineWidth: 1
+                        )
+                )
+        }
     }
 }
 
@@ -276,18 +313,15 @@ private struct SafariAddressField: View {
                 }
                 .help("Atualizar página (⌘⇧R)")
             }
-            .padding(.leading, 12)
-            .padding(.trailing, 8)
+            .padding(.leading, 14)
+            .padding(.trailing, 10)
         }
-        .frame(minWidth: 260, idealWidth: 440, maxWidth: 540, minHeight: 28, maxHeight: 28)
-        .background(
-            Capsule(style: .continuous)
-                .fill(isEditing ? Color.primary.opacity(0.06) : Color.clear)
-        )
+        .frame(minWidth: 280, idealWidth: 460, maxWidth: 560, minHeight: 34, maxHeight: 34)
+        .modifier(AddressBarSurfaceModifier(isEditing: isEditing))
         .overlay(
             Capsule(style: .continuous)
                 .strokeBorder(
-                    isEditing ? Color.uishotAccent.opacity(0.85) : Color.clear,
+                    isEditing ? Color.uishotAccent : Color.clear,
                     lineWidth: 2
                 )
         )
