@@ -1,9 +1,9 @@
+import AppKit
 import QuickLook
 import SwiftUI
 
 struct ContentView: View {
     @Bindable var vm: StudioViewModel
-    @FocusState private var urlFocused: Bool
 
     var body: some View {
         ZStack {
@@ -50,9 +50,17 @@ struct ContentView: View {
                     SafariAddressField(
                         text: $vm.urlText,
                         placeholder: "Digite um site ou localhost:3000",
-                        isFocused: $urlFocused,
+                        focusTrigger: vm.focusUrlTrigger,
+                        canReload: !vm.urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                         onSubmit: {
                             vm.loadUrlInPreview()
+                        },
+                        onReload: {
+                            if vm.isLiveActive {
+                                vm.reloadPreview()
+                            } else {
+                                vm.loadUrlInPreview()
+                            }
                         }
                     )
                     .opacity(vm.showCapturesOverlay ? 0 : 1)
@@ -99,74 +107,205 @@ struct ContentView: View {
         .sheet(isPresented: $vm.showAdvancedSheet) {
             AdvancedOptionsSheet(vm: vm)
         }
-        .onChange(of: vm.focusUrlTrigger) { _, _ in
-            urlFocused = true
-        }
     }
 }
 
 private struct SafariAddressField: View {
     @Binding var text: String
     let placeholder: String
-    var isFocused: FocusState<Bool>.Binding
+    let focusTrigger: Int
+    let canReload: Bool
     let onSubmit: () -> Void
+    let onReload: () -> Void
+
+    @State private var isEditing = false
+    @State private var focusRequestId = 0
+    @State private var isReloadHovered = false
+    @Namespace private var globeNamespace
 
     var body: some View {
-        let focused = isFocused.wrappedValue
-        ZStack(alignment: focused ? .leading : .center) {
-            // Estado sem foco: globo + URL/placeholder centralizados como no Safari.
-            if !focused {
+        ZStack {
+            // Estado sem foco: globo + texto centralizados como no Safari.
+            if !isEditing {
                 HStack(spacing: 6) {
                     Image(systemName: "globe")
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
+                        .matchedGeometryEffect(id: "addressGlobe", in: globeNamespace)
                     Text(text.isEmpty ? placeholder : text)
                         .font(.system(size: 13))
                         .foregroundStyle(text.isEmpty ? .secondary : .primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
+                .padding(.horizontal, 36)
                 .allowsHitTesting(false)
-                .transition(.opacity)
             }
 
-            // Campo real sempre alinhado à esquerda (cursor `|` sempre no início ao lado do globo).
+            // Camada de edição real (NSTextField nativo sempre alinhado à esquerda) + botão Atualizar.
             HStack(spacing: 8) {
-                Image(systemName: "globe")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-                    .opacity(focused ? 1 : 0)
+                if isEditing {
+                    Image(systemName: "globe")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .matchedGeometryEffect(id: "addressGlobe", in: globeNamespace)
+                } else {
+                    Color.clear
+                        .frame(width: 14, height: 14)
+                }
 
                 ZStack(alignment: .leading) {
-                    if focused && text.isEmpty {
+                    if isEditing && text.isEmpty {
                         Text(placeholder)
                             .font(.system(size: 13))
-                            .foregroundStyle(.secondary.opacity(0.45))
+                            .foregroundStyle(.secondary.opacity(0.38))
                             .lineLimit(1)
                             .allowsHitTesting(false)
                     }
 
-                    TextField("", text: $text)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 13))
-                        .multilineTextAlignment(.leading)
-                        .focused(isFocused)
-                        .opacity(focused ? 1 : 0.01)
-                        .onSubmit {
-                            onSubmit()
-                            isFocused.wrappedValue = false
-                        }
+                    AddressNSTextField(
+                        text: $text,
+                        isEditing: $isEditing,
+                        focusRequestId: focusRequestId,
+                        onSubmit: onSubmit
+                    )
+                    .frame(height: 20)
+                    .opacity(isEditing ? 1 : 0.001)
+                }
+
+                Button(action: onReload) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(
+                            canReload
+                                ? (isReloadHovered ? Color.primary : Color.secondary)
+                                : Color.secondary.opacity(0.35)
+                        )
+                        .frame(width: 22, height: 22)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canReload)
+                .onHover { hovering in
+                    isReloadHovered = hovering
+                }
+                .help("Atualizar página (⌘⇧R)")
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 8)
+        }
+        .frame(minWidth: 320, idealWidth: 460, maxWidth: 560, minHeight: 28, maxHeight: 28)
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(
+                    isEditing ? Color.accentColor.opacity(0.55) : Color.clear,
+                    lineWidth: 1.5
+                )
+        )
+        .contentShape(Capsule())
+        .onTapGesture {
+            if !isEditing {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    isEditing = true
+                }
+            }
+            focusRequestId += 1
+        }
+        .onChange(of: focusTrigger) { _, _ in
+            withAnimation(.easeOut(duration: 0.18)) {
+                isEditing = true
+            }
+            focusRequestId += 1
+        }
+    }
+}
+
+private struct AddressNSTextField: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var isEditing: Bool
+    let focusRequestId: Int
+    let onSubmit: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField()
+        field.delegate = context.coordinator
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 13)
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
+        field.alignment = .left
+        field.placeholderString = ""
+        field.stringValue = text
+        return field
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        if nsView.stringValue != text {
+            nsView.stringValue = text
+        }
+        if context.coordinator.lastFocusRequestId != focusRequestId {
+            context.coordinator.lastFocusRequestId = focusRequestId
+            DispatchQueue.main.async {
+                guard let window = nsView.window else { return }
+                window.makeFirstResponder(nsView)
+                if !nsView.stringValue.isEmpty {
+                    nsView.selectText(nil)
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .frame(minWidth: 300, idealWidth: 440, maxWidth: 540, minHeight: 26)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if !isFocused.wrappedValue {
-                isFocused.wrappedValue = true
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: AddressNSTextField
+        var lastFocusRequestId: Int = 0
+
+        init(_ parent: AddressNSTextField) {
+            self.parent = parent
+        }
+
+        func controlTextDidBeginEditing(_ obj: Notification) {
+            DispatchQueue.main.async {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    self.parent.isEditing = true
+                }
             }
         }
-        .animation(.easeOut(duration: 0.16), value: focused)
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            let value = field.stringValue
+            if self.parent.text != value {
+                self.parent.text = value
+            }
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            DispatchQueue.main.async {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    self.parent.isEditing = false
+                }
+            }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                self.parent.onSubmit()
+                control.window?.makeFirstResponder(nil)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                control.window?.makeFirstResponder(nil)
+                return true
+            }
+            return false
+        }
     }
 }
