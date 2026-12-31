@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use ps_cdp::{capture_batch, discover_browser, probe_browser_version, LiveFrame, LiveSession};
 use ps_core::{
-    assert_capture_url, default_presets, normalize_url, CaptureEvent, CaptureRequest, OutputFormat,
-    PrintScale, PrintTheme,
+    assert_capture_url, default_presets, normalize_url, resolve_custom_viewport, CaptureEvent,
+    CaptureRequest, CustomPresetInput, OutputFormat, PrintScale, PrintTheme,
 };
 use ps_imaging::create_zip_from_files;
 use tokio::runtime::Runtime;
@@ -38,9 +38,27 @@ pub struct FfiPreset {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiCustomPreset {
+    pub id: String,
+    pub label: String,
+    pub target_width: u32,
+    pub target_height: u32,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiResolvedCustom {
+    pub css_width: u32,
+    pub css_height: u32,
+    pub device_scale_factor: f64,
+    pub mobile: bool,
+    pub scale_label: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiCaptureRequest {
     pub url: String,
     pub preset_ids: Vec<String>,
+    pub custom_presets: Vec<FfiCustomPreset>,
     pub themes: Vec<String>,
     pub scale: u8,
     pub wait_ms: u64,
@@ -223,6 +241,16 @@ fn convert_request(req: &FfiCaptureRequest) -> Result<CaptureRequest, FfiError> 
     Ok(CaptureRequest {
         url: url.to_string(),
         preset_ids: req.preset_ids.clone(),
+        custom_presets: req
+            .custom_presets
+            .iter()
+            .map(|c| CustomPresetInput {
+                id: c.id.clone(),
+                label: c.label.clone(),
+                target_width: c.target_width,
+                target_height: c.target_height,
+            })
+            .collect(),
         themes,
         scale,
         wait_ms: req.wait_ms,
@@ -283,6 +311,17 @@ impl PrintStudioEngine {
                 group: p.group.as_str().to_string(),
             })
             .collect()
+    }
+
+    pub fn resolve_custom_preset(&self, target_width: u32, target_height: u32) -> FfiResolvedCustom {
+        let r = resolve_custom_viewport(target_width, target_height);
+        FfiResolvedCustom {
+            css_width: r.css_width,
+            css_height: r.css_height,
+            device_scale_factor: r.device_scale_factor,
+            mobile: r.mobile,
+            scale_label: r.scale_label,
+        }
     }
 
     pub fn start_batch(

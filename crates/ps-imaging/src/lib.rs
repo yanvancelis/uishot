@@ -4,7 +4,7 @@ pub mod png;
 pub mod stitch;
 
 pub use archive::create_zip_from_files;
-pub use encode::{encode_output, generate_thumbnail_webp};
+pub use encode::{encode_output, fit_exact_png, generate_thumbnail_webp};
 pub use png::{optimize_png, read_png_dimensions};
 pub use stitch::stitch_vertical_pngs;
 

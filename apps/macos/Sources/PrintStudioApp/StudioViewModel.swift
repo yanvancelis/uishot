@@ -12,6 +12,34 @@ enum CaptureMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum AspectRatioPreset: String, CaseIterable, Identifiable {
+    case free = "Livre"
+    case r16x9 = "16:9"
+    case r4x3 = "4:3"
+    case r1x1 = "1:1"
+    case r4x5 = "4:5"
+    case r9x16 = "9:16"
+
+    var id: String { rawValue }
+
+    /// Resolução base 1× limpa para escalar automaticamente com 1× / 2× / 3×.
+    var baseSize1x: (width: Int, height: Int)? {
+        switch self {
+        case .free: return nil
+        case .r16x9: return (1280, 720)
+        case .r4x3: return (1024, 768)
+        case .r1x1: return (540, 540)
+        case .r4x5: return (540, 675)
+        case .r9x16: return (360, 640)
+        }
+    }
+
+    var ratioValue: Double? {
+        guard let b = baseSize1x else { return nil }
+        return Double(b.width) / Double(b.height)
+    }
+}
+
 struct StudioShot: Identifiable, Hashable {
     let id = UUID()
     let filename: String
@@ -78,13 +106,18 @@ final class StudioViewModel {
     var selectedPresetIds: Set<String> = ["mobile-app", "tablet-app", "desktop-app"]
     var selectedThemes: Set<String> = ["light", "dark"]
     var scale: UInt8 = 2
-    var fullPage: Bool = true
+    var fullPage: Bool = false
     var format: String = "png"
     var optimizePng: Bool = false
     var concurrency: Int = 4
     var openSelector: String = ""
     var cookieHeader: String = ""
     var captureMode: CaptureMode = .parallel
+
+    var customEnabled: Bool = false
+    var customRatio: AspectRatioPreset = .r16x9
+    var customWidth: Int = 2560
+    var customHeight: Int = 1440
 
     var previewPresetId: String = "desktop-app"
     var previewTheme: String = "light"
@@ -127,7 +160,13 @@ final class StudioViewModel {
     }
 
     var jobCount: Int {
-        selectedPresetIds.count * selectedThemes.count
+        (selectedPresetIds.count + (customEnabled ? 1 : 0)) * selectedThemes.count
+    }
+
+    var customResolved: FfiResolvedCustom {
+        let w = UInt32(max(240, min(7680, customWidth)))
+        let h = UInt32(max(240, min(7680, customHeight)))
+        return engine.resolveCustomPreset(targetWidth: w, targetHeight: h)
     }
 
     var canCapture: Bool {
@@ -178,13 +217,58 @@ final class StudioViewModel {
         case "mobile-app": return "Mobile"
         case "tablet-app": return "Tablet"
         case "desktop-app": return "Desktop"
+        case "custom": return "Personalizado"
         default: return preset(byId: presetId)?.label ?? presetId
+        }
+    }
+
+    func setScale(_ newScale: UInt8) {
+        let clamped = max(1, min(3, newScale))
+        scale = clamped
+        if let base = customRatio.baseSize1x {
+            customWidth = max(240, min(7680, base.width * Int(clamped)))
+            customHeight = max(240, min(7680, base.height * Int(clamped)))
+        }
+    }
+
+    func selectCustomRatio(_ ratio: AspectRatioPreset) {
+        customRatio = ratio
+        customEnabled = true
+        if let base = ratio.baseSize1x {
+            customWidth = max(240, min(7680, base.width * Int(scale)))
+            customHeight = max(240, min(7680, base.height * Int(scale)))
+        }
+    }
+
+    func setCustomWidth(_ w: Int) {
+        let clampedW = max(240, min(7680, w))
+        customWidth = clampedW
+        if let r = customRatio.ratioValue {
+            customHeight = max(240, min(7680, Int((Double(clampedW) / r).rounded())))
+        }
+    }
+
+    func setCustomHeight(_ h: Int) {
+        let clampedH = max(240, min(7680, h))
+        customHeight = clampedH
+        if let r = customRatio.ratioValue {
+            customWidth = max(240, min(7680, Int((Double(clampedH) * r).rounded())))
+        }
+    }
+
+    func toggleCustomDevice() {
+        if customEnabled {
+            guard !selectedPresetIds.isEmpty else { return }
+            customEnabled = false
+        } else {
+            customEnabled = true
         }
     }
 
     func togglePreset(_ id: String) {
         if selectedPresetIds.contains(id) {
-            guard selectedPresetIds.count > 1 else { return }
+            let totalActive = selectedPresetIds.count + (customEnabled ? 1 : 0)
+            guard totalActive > 1 else { return }
             selectedPresetIds.remove(id)
         } else {
             selectedPresetIds.insert(id)
@@ -225,6 +309,15 @@ final class StudioViewModel {
         previewCssSize = CGSize(width: Int(preset.width), height: Int(preset.height))
         if isLiveActive {
             engine.liveResize(width: preset.width, height: preset.height, mobile: preset.mobile)
+        }
+    }
+
+    func selectCustomPreview() {
+        let resolved = customResolved
+        previewPresetId = "custom"
+        previewCssSize = CGSize(width: Int(resolved.cssWidth), height: Int(resolved.cssHeight))
+        if isLiveActive {
+            engine.liveResize(width: resolved.cssWidth, height: resolved.cssHeight, mobile: resolved.mobile)
         }
     }
 
@@ -364,9 +457,19 @@ final class StudioViewModel {
             .filter { selectedPresetIds.contains($0) }
         let orderedThemes = ["light", "dark"].filter { selectedThemes.contains($0) }
 
+        let customList: [FfiCustomPreset] = customEnabled
+            ? [FfiCustomPreset(
+                id: "custom",
+                label: "Personalizado",
+                targetWidth: UInt32(max(240, min(7680, customWidth))),
+                targetHeight: UInt32(max(240, min(7680, customHeight)))
+            )]
+            : []
+
         let req = FfiCaptureRequest(
             url: rawUrl,
             presetIds: orderedPresetIds,
+            customPresets: customList,
             themes: orderedThemes,
             scale: scale,
             waitMs: 400,

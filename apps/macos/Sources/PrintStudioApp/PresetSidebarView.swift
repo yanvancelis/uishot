@@ -3,6 +3,8 @@ import SwiftUI
 
 struct PresetSidebarView: View {
     @Bindable var vm: StudioViewModel
+    @State private var widthDraft: String = ""
+    @State private var heightDraft: String = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -15,7 +17,13 @@ struct PresetSidebarView: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 8)
 
-                        Picker("Escala", selection: $vm.scale) {
+                        Picker(
+                            "Escala",
+                            selection: Binding(
+                                get: { vm.scale },
+                                set: { vm.setScale($0) }
+                            )
+                        ) {
                             Text("1x").tag(UInt8(1))
                             Text("2x").tag(UInt8(2))
                             Text("3x").tag(UInt8(3))
@@ -75,6 +83,102 @@ struct PresetSidebarView: View {
                                 vm.togglePreset(preset.id)
                             }
                         }
+
+                        SidebarCheckRow(
+                            isChecked: vm.customEnabled,
+                            icon: "aspectratio",
+                            title: "Personalizado",
+                            trailing: "\(vm.customWidth)×\(vm.customHeight)"
+                        ) {
+                            vm.toggleCustomDevice()
+                        }
+
+                        if vm.customEnabled {
+                            let resolved = vm.customResolved
+                            VStack(alignment: .leading, spacing: 8) {
+                                Picker(
+                                    "Proporção",
+                                    selection: Binding(
+                                        get: { vm.customRatio },
+                                        set: { vm.selectCustomRatio($0) }
+                                    )
+                                ) {
+                                    ForEach(AspectRatioPreset.allCases) { ratio in
+                                        Text(ratio.rawValue).tag(ratio)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .controlSize(.small)
+
+                                HStack(spacing: 6) {
+                                    TextField("L", text: $widthDraft)
+                                        .textFieldStyle(.roundedBorder)
+                                        .controlSize(.small)
+                                        .monospacedDigit()
+                                        .onSubmit { commitWidth() }
+                                        .onChange(of: widthDraft) { _, newValue in
+                                            if let parsed = Int(newValue.filter(\.isNumber)), parsed >= 240 {
+                                                vm.setCustomWidth(parsed)
+                                                heightDraft = "\(vm.customHeight)"
+                                            }
+                                        }
+
+                                    Text("×")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+
+                                    TextField("A", text: $heightDraft)
+                                        .textFieldStyle(.roundedBorder)
+                                        .controlSize(.small)
+                                        .monospacedDigit()
+                                        .onSubmit { commitHeight() }
+                                        .onChange(of: heightDraft) { _, newValue in
+                                            if let parsed = Int(newValue.filter(\.isNumber)), parsed >= 240 {
+                                                vm.setCustomHeight(parsed)
+                                                widthDraft = "\(vm.customWidth)"
+                                            }
+                                        }
+                                }
+
+                                Text("Escala auto \(resolved.scaleLabel) · viewport \(resolved.cssWidth)×\(resolved.cssHeight)")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color.primary.opacity(0.04))
+                            )
+                            .padding(.horizontal, 6)
+                            .padding(.top, 2)
+                        }
+                    }
+
+                    // Área de captura
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Área")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 4)
+
+                        SidebarCheckRow(
+                            isChecked: vm.fullPage,
+                            icon: "arrow.up.and.down.text.horizontal",
+                            title: "Página inteira",
+                            trailing: nil
+                        ) {
+                            vm.fullPage.toggle()
+                        }
+
+                        Text("Por padrão captura apenas a tela visível.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.top, 2)
                     }
 
                     // Extras (quando ativados pela Barra de Menus)
@@ -140,6 +244,34 @@ struct PresetSidebarView: View {
             .padding(.vertical, 12)
         }
         .background(.ultraThinMaterial)
+        .onAppear {
+            widthDraft = "\(vm.customWidth)"
+            heightDraft = "\(vm.customHeight)"
+        }
+        .onChange(of: vm.customWidth) { _, newValue in
+            if Int(widthDraft) != newValue { widthDraft = "\(newValue)" }
+        }
+        .onChange(of: vm.customHeight) { _, newValue in
+            if Int(heightDraft) != newValue { heightDraft = "\(newValue)" }
+        }
+    }
+
+    private func commitWidth() {
+        let digits = widthDraft.filter(\.isNumber)
+        if let val = Int(digits) {
+            vm.setCustomWidth(val)
+        }
+        widthDraft = "\(vm.customWidth)"
+        heightDraft = "\(vm.customHeight)"
+    }
+
+    private func commitHeight() {
+        let digits = heightDraft.filter(\.isNumber)
+        if let val = Int(digits) {
+            vm.setCustomHeight(val)
+        }
+        widthDraft = "\(vm.customWidth)"
+        heightDraft = "\(vm.customHeight)"
     }
 
     private func iconName(for presetId: String) -> String {

@@ -111,7 +111,7 @@ struct PrintStudioApp: App {
                 Button {
                     vm.fullPage.toggle()
                 } label: {
-                    Label("Página Completa", systemImage: vm.fullPage ? "checkmark" : "")
+                    Label("Página Inteira (Vertical)", systemImage: vm.fullPage ? "checkmark" : "")
                 }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
 
@@ -119,21 +119,21 @@ struct PrintStudioApp: App {
 
                 Menu("Escala (DPI)") {
                     Button {
-                        vm.scale = 1
+                        vm.setScale(1)
                     } label: {
                         Label("1x (Padrão)", systemImage: vm.scale == 1 ? "checkmark" : "")
                     }
                     .keyboardShortcut("1", modifiers: [.control])
 
                     Button {
-                        vm.scale = 2
+                        vm.setScale(2)
                     } label: {
                         Label("2x (Retina)", systemImage: vm.scale == 2 ? "checkmark" : "")
                     }
                     .keyboardShortcut("2", modifiers: [.control])
 
                     Button {
-                        vm.scale = 3
+                        vm.setScale(3)
                     } label: {
                         Label("3x (Super Retina)", systemImage: vm.scale == 3 ? "checkmark" : "")
                     }
@@ -226,6 +226,23 @@ struct PrintStudioApp: App {
                 }
                 .keyboardShortcut("3", modifiers: [.command])
 
+                Button {
+                    vm.toggleCustomDevice()
+                } label: {
+                    Label("Personalizado · \(vm.customWidth)×\(vm.customHeight)", systemImage: vm.customEnabled ? "checkmark" : "")
+                }
+                .keyboardShortcut("4", modifiers: [.command])
+
+                Menu("Proporção Personalizada") {
+                    ForEach(AspectRatioPreset.allCases) { ratio in
+                        Button {
+                            vm.selectCustomRatio(ratio)
+                        } label: {
+                            Label(ratio.rawValue, systemImage: vm.customRatio == ratio ? "checkmark" : "")
+                        }
+                    }
+                }
+
                 Divider()
 
                 Button("Selecionar Todos os Principais") {
@@ -297,6 +314,13 @@ struct PrintStudioApp: App {
                         Label("Mobile (390×844)", systemImage: vm.previewPresetId == "mobile-app" ? "checkmark" : "")
                     }
                     .keyboardShortcut("m", modifiers: [.command, .option])
+
+                    Button {
+                        vm.selectCustomPreview()
+                    } label: {
+                        Label("Personalizado (\(vm.customResolved.cssWidth)×\(vm.customResolved.cssHeight))", systemImage: vm.previewPresetId == "custom" ? "checkmark" : "")
+                    }
+                    .keyboardShortcut("p", modifiers: [.command, .option])
                 }
 
                 Menu("Tema do Preview") {

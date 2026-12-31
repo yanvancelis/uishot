@@ -131,6 +131,9 @@ private struct ShotPreviewCard: View {
             return 9.0 / 19.5
         case "tablet-app", "ig-portrait":
             return 3.0 / 4.0
+        case "custom":
+            let r = CGFloat(shot.pixelWidth) / CGFloat(max(1, shot.pixelHeight))
+            return min(21.0 / 9.0, max(9.0 / 19.5, r))
         default:
             return 16.0 / 10.0
         }
@@ -142,6 +145,8 @@ private struct ShotPreviewCard: View {
             return 16
         case "tablet-app", "ig-portrait":
             return 12
+        case "custom":
+            return shot.pixelHeight > shot.pixelWidth ? 12 : 9
         default:
             return 9
         }
@@ -153,6 +158,11 @@ private struct ShotPreviewCard: View {
             return 108
         case "tablet-app", "ig-portrait":
             return 162
+        case "custom":
+            let r = CGFloat(shot.pixelWidth) / CGFloat(max(1, shot.pixelHeight))
+            if r < 0.72 { return 118 }
+            if r <= 1.15 { return 180 }
+            return 280
         default:
             return 280
         }
@@ -215,7 +225,11 @@ private struct ShotPreviewCard: View {
             }
 
             VStack(spacing: 2) {
-                Text("\(vm.deviceLabel(for: shot.presetId)) · \(shot.cssWidth)")
+                Text(
+                    shot.presetId == "custom"
+                        ? "Personalizado · \(shot.pixelWidth)×\(shot.pixelHeight)"
+                        : "\(vm.deviceLabel(for: shot.presetId)) · \(shot.cssWidth)"
+                )
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.primary)
                     .monospacedDigit()

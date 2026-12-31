@@ -242,12 +242,91 @@ pub fn default_presets() -> Vec<Preset> {
     ]
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResolvedCustomViewport {
+    pub css_width: u32,
+    pub css_height: u32,
+    pub device_scale_factor: f64,
+    pub mobile: bool,
+    pub scale_label: String,
+}
+
+fn format_scale_label(scale: f64) -> String {
+    let rounded = (scale * 100.0).round() / 100.0;
+    if (rounded.fract()).abs() < 0.01 {
+        format!("{}×", rounded as u32)
+    } else if ((rounded * 10.0).fract()).abs() < 0.01 {
+        format!("{:.1}×", rounded)
+    } else {
+        format!("{:.2}×", rounded)
+    }
+}
+
+/// Calcula o viewport CSS ideal e o `deviceScaleFactor` automático para uma resolução alvo `L×A`,
+/// preservando o layout responsivo correto da proporção desejada.
+pub fn resolve_custom_viewport(target_w: u32, target_h: u32) -> ResolvedCustomViewport {
+    let tw = target_w.clamp(240, 7_680);
+    let th = target_h.clamp(240, 7_680);
+    let ratio = tw as f64 / th as f64;
+
+    let (ideal_css_w, min_css_w, max_css_w, mobile) = if ratio < 0.72 {
+        (390.0, 320.0, 500.0, true)
+    } else if ratio <= 1.15 {
+        (540.0, 360.0, 960.0, ratio < 0.85 && tw <= 1_200)
+    } else {
+        (1_280.0, 960.0, 1_920.0, false)
+    };
+
+    const CANDIDATES: [f64; 6] = [3.0, 2.5, 2.0, 1.5, 1.25, 1.0];
+    let mut best: Option<(f64, bool, f64)> = None; // (scale, is_exact_div, distance)
+
+    for s in CANDIDATES {
+        let cw = tw as f64 / s;
+        let ch = th as f64 / s;
+        if cw < min_css_w || cw > max_css_w || ch < 240.0 {
+            continue;
+        }
+        let exact = (cw.fract()).abs() < 1e-6 && (ch.fract()).abs() < 1e-6;
+        let dist = (cw - ideal_css_w).abs();
+        let better = match best {
+            None => true,
+            Some((_, best_exact, best_dist)) => {
+                (exact && !best_exact) || (exact == best_exact && dist < best_dist)
+            }
+        };
+        if better {
+            best = Some((s, exact, dist));
+        }
+    }
+
+    let chosen_scale = match best {
+        Some((s, _, _)) => s,
+        None => {
+            let raw = (tw as f64 / ideal_css_w).clamp(1.0, 3.0);
+            ((raw * 4.0).round() / 4.0).clamp(1.0, 3.0)
+        }
+    };
+
+    let css_width = ((tw as f64 / chosen_scale).round() as u32).max(240);
+    let css_height = ((th as f64 / chosen_scale).round() as u32).max(240);
+    let device_scale_factor = tw as f64 / css_width as f64;
+    let scale_label = format_scale_label(device_scale_factor);
+
+    ResolvedCustomViewport {
+        css_width,
+        css_height,
+        device_scale_factor,
+        mobile,
+        scale_label,
+    }
+}
+
 pub fn find_preset(id: &str) -> Option<Preset> {
     default_presets().into_iter().find(|p| p.id == id)
 }
 
 pub fn build_jobs(request: &CaptureRequest) -> Result<Vec<CaptureJob>, CoreError> {
-    if request.preset_ids.is_empty() {
+    if request.preset_ids.is_empty() && request.custom_presets.is_empty() {
         return Err(CoreError::EmptyPresets);
     }
     if request.themes.is_empty() {
@@ -255,7 +334,15 @@ pub fn build_jobs(request: &CaptureRequest) -> Result<Vec<CaptureJob>, CoreError
     }
 
     let presets = default_presets();
-    let mut jobs = Vec::with_capacity(request.preset_ids.len() * request.themes.len());
+    let total_presets = request.preset_ids.len() + request.custom_presets.len();
+    let mut jobs = Vec::with_capacity(total_presets * request.themes.len());
+    let wait_ms = request.wait_ms.min(5_000);
+    let open_selector: Option<String> = request
+        .open_selector
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(300).collect());
 
     for preset_id in &request.preset_ids {
         let preset = presets
@@ -270,14 +357,55 @@ pub fn build_jobs(request: &CaptureRequest) -> Result<Vec<CaptureJob>, CoreError
                 preset: preset.clone(),
                 theme: *theme,
                 scale: request.scale,
-                wait_ms: request.wait_ms.min(5_000),
+                device_scale_factor: request.scale.as_f64(),
+                exact_pixel_size: None,
+                wait_ms,
                 full_page: request.full_page,
-                open_selector: request
-                    .open_selector
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.chars().take(300).collect()),
+                open_selector: open_selector.clone(),
+                format: request.format,
+                optimize_png: request.optimize_png,
+            });
+        }
+    }
+
+    for custom in &request.custom_presets {
+        let tw = custom.target_width.clamp(240, 7_680);
+        let th = custom.target_height.clamp(240, 7_680);
+        let resolved = resolve_custom_viewport(tw, th);
+        let scale_u8 = resolved.device_scale_factor.round().clamp(1.0, 3.0) as u8;
+        let synth_preset = Preset {
+            id: if custom.id.trim().is_empty() {
+                "custom".into()
+            } else {
+                custom.id.trim().to_string()
+            },
+            label: if custom.label.trim().is_empty() {
+                "Personalizado".into()
+            } else {
+                custom.label.trim().to_string()
+            },
+            hint: format!("{tw}×{th} · {}", resolved.scale_label),
+            width: resolved.css_width,
+            height: resolved.css_height,
+            mobile: resolved.mobile,
+            group: PresetGroup::App,
+        };
+
+        for theme in &request.themes {
+            jobs.push(CaptureJob {
+                url: request.url.clone(),
+                preset: synth_preset.clone(),
+                theme: *theme,
+                scale: PrintScale::new(scale_u8).unwrap_or(PrintScale::X2),
+                device_scale_factor: resolved.device_scale_factor,
+                exact_pixel_size: if request.full_page {
+                    None
+                } else {
+                    Some((tw, th))
+                },
+                wait_ms,
+                full_page: request.full_page,
+                open_selector: open_selector.clone(),
                 format: request.format,
                 optimize_png: request.optimize_png,
             });

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ps_cdp::{capture_batch, discover_browser};
-use ps_core::{CaptureEvent, CaptureRequest, OutputFormat, PrintScale, PrintTheme};
+use ps_core::{CaptureEvent, CaptureRequest, CustomPresetInput, OutputFormat, PrintScale, PrintTheme};
 use ps_imaging::{create_zip_from_files, read_png_dimensions};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -84,10 +84,16 @@ async fn e2e_parallel_capture_modal_and_zip() {
     let req = CaptureRequest {
         url: url.clone(),
         preset_ids: vec!["desktop-app".into(), "mobile-app".into()],
+        custom_presets: vec![CustomPresetInput {
+            id: "custom".into(),
+            label: "Personalizado".into(),
+            target_width: 1920,
+            target_height: 1080,
+        }],
         themes: vec![PrintTheme::Dark, PrintTheme::Light],
         scale: PrintScale::X2,
         wait_ms: 150,
-        full_page: true,
+        full_page: false,
         open_selector: None,
         cookie_header: Some("session=abc123".into()),
         format: OutputFormat::Png,
@@ -103,7 +109,7 @@ async fn e2e_parallel_capture_modal_and_zip() {
         .expect("captura paralela deve funcionar");
 
     assert!(!summary.cancelled);
-    assert_eq!(summary.shots.len(), 4);
+    assert_eq!(summary.shots.len(), 6);
 
     let desktop_shot = summary
         .shots
@@ -112,9 +118,16 @@ async fn e2e_parallel_capture_modal_and_zip() {
         .unwrap();
     let bytes = std::fs::read(&desktop_shot.file_path).unwrap();
     let (w, h) = read_png_dimensions(&bytes).unwrap();
-    assert_eq!(w, 2880);
-    assert!(h >= 1800, "fullPage deve ter pelo menos 1800px, obteve {h}");
+    assert_eq!((w, h), (2880, 1800), "captura padrão deve ser viewport exato 2880×1800, obteve {w}×{h}");
     assert!(std::path::Path::new(&desktop_shot.thumbnail_path).exists());
+
+    let custom_shot = summary
+        .shots
+        .iter()
+        .find(|s| s.preset_id == "custom" && s.theme == PrintTheme::Light)
+        .unwrap();
+    let custom_bytes = std::fs::read(&custom_shot.file_path).unwrap();
+    assert_eq!(read_png_dimensions(&custom_bytes), Some((1920, 1080)));
 
     let entries: Vec<(String, PathBuf)> = summary
         .shots
@@ -130,6 +143,7 @@ async fn e2e_parallel_capture_modal_and_zip() {
     let modal_req = CaptureRequest {
         url,
         preset_ids: vec!["desktop-app".into()],
+        custom_presets: vec![],
         themes: vec![PrintTheme::Dark],
         scale: PrintScale::X1,
         wait_ms: 100,
@@ -174,6 +188,7 @@ async fn e2e_cancel_token_stops_batch() {
     let req = CaptureRequest {
         url,
         preset_ids: vec!["desktop-app".into(), "mobile-app".into(), "ig-story".into()],
+        custom_presets: vec![],
         themes: vec![PrintTheme::Dark, PrintTheme::Light],
         scale: PrintScale::X1,
         wait_ms: 500,

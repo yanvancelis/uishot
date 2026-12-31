@@ -569,7 +569,7 @@ impl LiveSession {
                 EmulationConfig {
                     width: job.preset.width,
                     height: job.preset.height,
-                    scale: job.scale.as_f64(),
+                    scale: job.device_scale_factor,
                     mobile: job.preset.mobile,
                     theme: job.theme,
                 },

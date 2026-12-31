@@ -5,12 +5,12 @@ pub mod url_gate;
 
 pub use cookies::{parse_cookie_header, CookieInput};
 pub use models::{
-    CaptureEvent, CaptureJob, CaptureRequest, CaptureSummary, CapturedShot, MOBILE_UA,
-    OVERLAY_SELECTOR, PRINT_THEME_QUERY, THEME_STORAGE_KEY,
+    CaptureEvent, CaptureJob, CaptureRequest, CaptureSummary, CapturedShot, CustomPresetInput,
+    MOBILE_UA, OVERLAY_SELECTOR, PRINT_THEME_QUERY, THEME_STORAGE_KEY,
 };
 pub use presets::{
-    build_jobs, default_presets, find_preset, OutputFormat, Preset, PresetGroup, PrintScale,
-    PrintTheme,
+    build_jobs, default_presets, find_preset, resolve_custom_viewport, OutputFormat, Preset,
+    PresetGroup, PrintScale, PrintTheme, ResolvedCustomViewport,
 };
 pub use url_gate::{
     assert_capture_url, filename_for, is_local_host, normalize_url, slug_from_url,

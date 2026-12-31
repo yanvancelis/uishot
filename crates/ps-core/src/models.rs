@@ -26,10 +26,19 @@ pub const OVERLAY_SELECTOR: &str = concat!(
     r#"[data-base-ui-portal]"#
 );
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomPresetInput {
+    pub id: String,
+    pub label: String,
+    pub target_width: u32,
+    pub target_height: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CaptureRequest {
     pub url: String,
     pub preset_ids: Vec<String>,
+    pub custom_presets: Vec<CustomPresetInput>,
     pub themes: Vec<PrintTheme>,
     pub scale: PrintScale,
     pub wait_ms: u64,
@@ -47,10 +56,11 @@ impl Default for CaptureRequest {
         Self {
             url: String::new(),
             preset_ids: vec!["desktop-app".into(), "mobile-app".into()],
+            custom_presets: Vec::new(),
             themes: vec![PrintTheme::Dark, PrintTheme::Light],
             scale: PrintScale::X2,
             wait_ms: 400,
-            full_page: true,
+            full_page: false,
             open_selector: None,
             cookie_header: None,
             format: OutputFormat::Png,
@@ -67,6 +77,8 @@ pub struct CaptureJob {
     pub preset: Preset,
     pub theme: PrintTheme,
     pub scale: PrintScale,
+    pub device_scale_factor: f64,
+    pub exact_pixel_size: Option<(u32, u32)>,
     pub wait_ms: u64,
     pub full_page: bool,
     pub open_selector: Option<String>,

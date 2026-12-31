@@ -12,7 +12,10 @@ use ps_core::{
     CaptureRequest, CaptureSummary, CapturedShot, CookieInput, OutputFormat, PrintTheme,
     MOBILE_UA, OVERLAY_SELECTOR, THEME_STORAGE_KEY,
 };
-use ps_imaging::{encode_output, generate_thumbnail_webp, read_png_dimensions, stitch_vertical_pngs};
+use ps_imaging::{
+    encode_output, fit_exact_png, generate_thumbnail_webp, read_png_dimensions,
+    stitch_vertical_pngs,
+};
 use serde_json::{json, Value};
 use tokio::sync::{Mutex, Semaphore};
 use tokio_util::sync::CancellationToken;
@@ -409,7 +412,8 @@ pub(crate) async fn run_dom_prep_and_capture(
             }
         }
 
-        capture_png_smart(conn, session_id, job.full_page, job.scale.value(), cancel).await
+        let capture_scale = job.device_scale_factor.ceil().clamp(1.0, 4.0) as u8;
+        capture_png_smart(conn, session_id, job.full_page, capture_scale, cancel).await
     }
     .await;
 
@@ -437,16 +441,25 @@ pub(crate) async fn persist_shot(
     let preset_id = job.preset.id.clone();
     let theme = job.theme;
     let scale = job.scale.value();
+    let preset_css_w = job.preset.width;
+    let preset_css_h = job.preset.height;
+    let exact_pixel_size = job.exact_pixel_size;
     let format: OutputFormat = job.format;
     let optimize = job.optimize_png;
-    let fallback_w = job.preset.width * scale as u32;
-    let fallback_h = job.preset.height * scale as u32;
+    let fallback_w = exact_pixel_size.map(|(w, _)| w).unwrap_or(preset_css_w * scale as u32);
+    let fallback_h = exact_pixel_size.map(|(_, h)| h).unwrap_or(preset_css_h * scale as u32);
     let run_dir = run_dir.to_path_buf();
 
     tokio::task::spawn_blocking(move || -> Result<CapturedShot, CdpError> {
+        let fitted_png = if let Some((tw, th)) = exact_pixel_size {
+            fit_exact_png(&raw_png, tw, th)?
+        } else {
+            raw_png
+        };
+
         let (pixel_width, pixel_height) =
-            read_png_dimensions(&raw_png).unwrap_or((fallback_w, fallback_h));
-        let (output_bytes, mime) = encode_output(&raw_png, format, optimize)?;
+            read_png_dimensions(&fitted_png).unwrap_or((fallback_w, fallback_h));
+        let (output_bytes, mime) = encode_output(&fitted_png, format, optimize)?;
 
         let filename = filename_for(&url, &preset_id, theme, scale, format.extension());
         let file_path = run_dir.join(&filename);
@@ -460,11 +473,17 @@ pub(crate) async fn persist_shot(
             scale
         );
         let thumbnail_path = run_dir.join(".thumbs").join(thumb_name);
-        let thumb_bytes = generate_thumbnail_webp(&raw_png, THUMB_MAX_WIDTH)?;
+        let thumb_bytes = generate_thumbnail_webp(&fitted_png, THUMB_MAX_WIDTH)?;
         fs::write(&thumbnail_path, &thumb_bytes)?;
 
-        let css_width = (pixel_width as f64 / scale as f64).round() as u32;
-        let css_height = (pixel_height as f64 / scale as f64).round() as u32;
+        let (css_width, css_height) = if exact_pixel_size.is_some() {
+            (preset_css_w, preset_css_h)
+        } else {
+            (
+                (pixel_width as f64 / scale as f64).round() as u32,
+                (pixel_height as f64 / scale as f64).round() as u32,
+            )
+        };
 
         Ok(CapturedShot {
             filename,
@@ -589,7 +608,7 @@ async fn run_isolated_job(
             EmulationConfig {
                 width: job.preset.width,
                 height: job.preset.height,
-                scale: job.scale.as_f64(),
+                scale: job.device_scale_factor,
                 mobile: job.preset.mobile,
                 theme: job.theme,
             },

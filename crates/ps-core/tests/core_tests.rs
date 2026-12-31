@@ -1,7 +1,8 @@
 use ps_core::{
     assert_capture_url, build_jobs, default_presets, filename_for, find_preset, is_local_host,
-    normalize_url, parse_cookie_header, slug_from_url, url_with_print_theme, CaptureRequest,
-    CoreError, OutputFormat, PrintScale, PrintTheme,
+    normalize_url, parse_cookie_header, resolve_custom_viewport, slug_from_url,
+    url_with_print_theme, CaptureRequest, CoreError, CustomPresetInput, OutputFormat, PrintScale,
+    PrintTheme,
 };
 
 #[test]
@@ -110,4 +111,66 @@ fn cookie_parser_decodes_and_duplicates_loopback() {
     assert_eq!(remote.len(), 1);
     assert!(remote[0].secure);
     assert_eq!(remote[0].domain, "app.example.com");
+}
+
+#[test]
+fn default_capture_is_viewport_only() {
+    let req = CaptureRequest::default();
+    assert!(!req.full_page);
+    assert!(req.custom_presets.is_empty());
+}
+
+#[test]
+fn resolve_custom_viewport_picks_clean_scales() {
+    let r4k = resolve_custom_viewport(3840, 2160);
+    assert_eq!((r4k.css_width, r4k.css_height), (1280, 720));
+    assert!(!r4k.mobile);
+    assert_eq!(r4k.scale_label, "3×");
+
+    let r1440p = resolve_custom_viewport(2560, 1440);
+    assert_eq!((r1440p.css_width, r1440p.css_height), (1280, 720));
+    assert!(!r1440p.mobile);
+    assert_eq!(r1440p.scale_label, "2×");
+
+    let r1080p = resolve_custom_viewport(1920, 1080);
+    assert_eq!((r1080p.css_width, r1080p.css_height), (1280, 720));
+    assert!(!r1080p.mobile);
+    assert_eq!(r1080p.scale_label, "1.5×");
+
+    let rstory = resolve_custom_viewport(1080, 1920);
+    assert_eq!((rstory.css_width, rstory.css_height), (360, 640));
+    assert!(rstory.mobile);
+    assert_eq!(rstory.scale_label, "3×");
+
+    let rig = resolve_custom_viewport(1080, 1350);
+    assert_eq!((rig.css_width, rig.css_height), (540, 675));
+    assert_eq!(rig.scale_label, "2×");
+
+    let rsq = resolve_custom_viewport(1080, 1080);
+    assert_eq!((rsq.css_width, rsq.css_height), (540, 540));
+    assert_eq!(rsq.scale_label, "2×");
+}
+
+#[test]
+fn build_jobs_allows_custom_only() {
+    let req = CaptureRequest {
+        url: "https://example.com".into(),
+        preset_ids: vec![],
+        custom_presets: vec![CustomPresetInput {
+            id: "custom".into(),
+            label: "Personalizado".into(),
+            target_width: 1920,
+            target_height: 1080,
+        }],
+        themes: vec![PrintTheme::Light],
+        full_page: false,
+        ..Default::default()
+    };
+
+    let jobs = build_jobs(&req).unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].preset.id, "custom");
+    assert_eq!((jobs[0].preset.width, jobs[0].preset.height), (1280, 720));
+    assert!((jobs[0].device_scale_factor - 1.5).abs() < 1e-6);
+    assert_eq!(jobs[0].exact_pixel_size, Some((1920, 1080)));
 }

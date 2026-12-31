@@ -4,8 +4,8 @@ use std::sync::Arc;
 use clap::{Parser, Subcommand};
 use ps_cdp::{capture_batch, discover_browser, probe_browser_version};
 use ps_core::{
-    assert_capture_url, default_presets, normalize_url, CaptureEvent, CaptureRequest, OutputFormat,
-    PrintScale, PrintTheme,
+    assert_capture_url, default_presets, normalize_url, CaptureEvent, CaptureRequest,
+    CustomPresetInput, OutputFormat, PrintScale, PrintTheme,
 };
 use ps_imaging::create_zip_from_files;
 use tokio_util::sync::CancellationToken;
@@ -46,9 +46,12 @@ enum Commands {
         /// Otimizar PNG com oxipng (lossless)
         #[arg(long, default_value_t = false)]
         optimize: bool,
-        /// Captura apenas o viewport (desativa página completa)
+        /// Captura a página inteira verticalmente (por padrão captura apenas o viewport visível)
         #[arg(long, default_value_t = false)]
-        viewport_only: bool,
+        full_page: bool,
+        /// Resolução personalizada alvo no formato LxA (ex: 1920x1080) com escala automática
+        #[arg(long)]
+        custom: Option<String>,
         /// Espera extra (ms) após o carregamento
         #[arg(long, default_value_t = 400)]
         wait_ms: u64,
@@ -126,7 +129,8 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             scale,
             format,
             optimize,
-            viewport_only,
+            full_page,
+            custom,
             wait_ms,
             open_selector,
             cookie,
@@ -154,13 +158,36 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let parsed_format = OutputFormat::parse(&format)
                 .ok_or_else(|| format!("Formato inválido: {format} (use png ou webp)"))?;
 
+            let mut custom_presets = Vec::new();
+            if let Some(raw_custom) = custom.as_deref() {
+                let normalized_custom = raw_custom.trim().to_ascii_lowercase().replace('×', "x");
+                let (w_str, h_str) = normalized_custom
+                    .split_once('x')
+                    .ok_or_else(|| format!("--custom inválido: {raw_custom} (use LxA, ex: 1920x1080)"))?;
+                let target_width: u32 = w_str
+                    .trim()
+                    .parse()
+                    .map_err(|_| format!("Largura inválida em --custom: {raw_custom}"))?;
+                let target_height: u32 = h_str
+                    .trim()
+                    .parse()
+                    .map_err(|_| format!("Altura inválida em --custom: {raw_custom}"))?;
+                custom_presets.push(CustomPresetInput {
+                    id: "custom".into(),
+                    label: "Personalizado".into(),
+                    target_width,
+                    target_height,
+                });
+            }
+
             let req = CaptureRequest {
                 url: parsed_url.to_string(),
                 preset_ids,
+                custom_presets,
                 themes: parsed_themes,
                 scale: parsed_scale,
                 wait_ms,
-                full_page: !viewport_only,
+                full_page,
                 open_selector,
                 cookie_header: cookie,
                 format: parsed_format,
