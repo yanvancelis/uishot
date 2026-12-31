@@ -354,7 +354,7 @@ final class StudioViewModel {
                 }
 
                 self.updateState = .installing
-                try AppUpdater.launchReplaceAndRestart(
+                try await AppUpdater.performSwapAndScheduleRelaunch(
                     newAppURL: prepared.newAppURL,
                     stagingDir: prepared.stagingDir
                 )

@@ -424,34 +424,44 @@ enum AppUpdater {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    static func buildApplyScript(
-        oldPid: Int32,
+    static func resolveInstallTargetURL() throws -> URL {
+        let current = Bundle.main.bundleURL
+        guard current.pathExtension.lowercased() == "app" else {
+            throw AppUpdaterError.notRunningAsAppBundle
+        }
+        // Quando aberto de ~/Downloads (quarentena) ou DMG, o macOS monta em caminho somente-leitura.
+        // Nesse caso instalamos diretamente em /Applications/uishot.app.
+        if current.path.contains("/AppTranslocation/") || current.path.hasPrefix("/Volumes/") {
+            return URL(fileURLWithPath: "/Applications/uishot.app", isDirectory: true)
+        }
+        return current
+    }
+
+    static func buildSwapScript(
         newAppPath: String,
         targetAppPath: String,
-        stagingDirPath: String
+        backupAppPath: String,
+        ownerUid: uid_t,
+        ownerGid: gid_t
     ) -> String {
         let qNew = singleQuote(newAppPath)
         let qTarget = singleQuote(targetAppPath)
-        let qStaging = singleQuote(stagingDirPath)
-        let qBackup = singleQuote(stagingDirPath + "/backup.app")
+        let qBackup = singleQuote(backupAppPath)
 
         return """
         #!/bin/sh
-        OLD_PID=\(oldPid)
+        set -e
         NEW_APP=\(qNew)
         TARGET_APP=\(qTarget)
-        STAGING_DIR=\(qStaging)
         BACKUP_APP=\(qBackup)
+        OWNER_UID=\(ownerUid)
+        OWNER_GID=\(ownerGid)
 
-        i=0
-        while kill -0 "$OLD_PID" 2>/dev/null && [ "$i" -lt 150 ]; do
-          sleep 0.1
-          i=$((i + 1))
-        done
+        mkdir -p "$(dirname "$TARGET_APP")"
 
         if [ -e "$TARGET_APP" ]; then
           rm -rf "$BACKUP_APP"
-          mv "$TARGET_APP" "$BACKUP_APP" || exit 1
+          mv "$TARGET_APP" "$BACKUP_APP"
         fi
 
         if ! mv "$NEW_APP" "$TARGET_APP" 2>/dev/null; then
@@ -464,46 +474,97 @@ enum AppUpdater {
           fi
         fi
 
+        if [ "$(id -u)" -eq 0 ]; then
+          chown -R "$OWNER_UID:$OWNER_GID" "$TARGET_APP" 2>/dev/null || true
+        fi
+
         /usr/bin/xattr -cr "$TARGET_APP" 2>/dev/null || true
-        /usr/bin/open "$TARGET_APP"
+        rm -rf "$BACKUP_APP"
+        """
+    }
+
+    static func buildRelaunchScript(
+        oldPid: Int32,
+        targetAppPath: String,
+        stagingDirPath: String
+    ) -> String {
+        let qTarget = singleQuote(targetAppPath)
+        let qStaging = singleQuote(stagingDirPath)
+
+        return """
+        #!/bin/sh
+        OLD_PID=\(oldPid)
+        TARGET_APP=\(qTarget)
+        STAGING_DIR=\(qStaging)
+
+        i=0
+        while kill -0 "$OLD_PID" 2>/dev/null && [ "$i" -lt 100 ]; do
+          sleep 0.1
+          i=$((i + 1))
+        done
+
+        /usr/bin/open -n "$TARGET_APP"
         rm -rf "$STAGING_DIR"
         """
     }
 
-    static func launchReplaceAndRestart(newAppURL: URL, stagingDir: URL) throws {
-        let targetAppURL = Bundle.main.bundleURL
-        guard targetAppURL.pathExtension.lowercased() == "app" else {
-            throw AppUpdaterError.notRunningAsAppBundle
+    static func performSwapAndScheduleRelaunch(newAppURL: URL, stagingDir: URL) async throws {
+        let fm = FileManager.default
+        let targetAppURL = try resolveInstallTargetURL()
+        let backupAppURL = stagingDir.appendingPathComponent("backup.app", isDirectory: true)
+        let swapScriptURL = stagingDir.appendingPathComponent("swap.sh")
+        let relaunchScriptURL = stagingDir.appendingPathComponent("relaunch.sh")
+
+        let swapScript = buildSwapScript(
+            newAppPath: newAppURL.path,
+            targetAppPath: targetAppURL.path,
+            backupAppPath: backupAppURL.path,
+            ownerUid: getuid(),
+            ownerGid: getgid()
+        )
+        try swapScript.write(to: swapScriptURL, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: swapScriptURL.path)
+
+        let parentDir = targetAppURL.deletingLastPathComponent().path
+        let swapRes: (status: Int32, stdout: Data, stderr: Data)
+        if fm.isWritableFile(atPath: parentDir) {
+            swapRes = try await runProcess("/bin/sh", args: [swapScriptURL.path])
+        } else {
+            let cmd = "/bin/sh \(singleQuote(swapScriptURL.path))"
+            let escapedCmd = cmd.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            swapRes = try await runProcess("/usr/bin/osascript", args: [
+                "-e", "do shell script \"\(escapedCmd)\" with administrator privileges",
+            ])
         }
 
-        let scriptURL = stagingDir.appendingPathComponent("apply_update.sh")
-        let script = buildApplyScript(
+        if swapRes.status != 0 {
+            let errText = String(data: swapRes.stderr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            throw AppUpdaterError.commandFailed(
+                errText.isEmpty ? "Não foi possível instalar a atualização em \(targetAppURL.path)." : errText
+            )
+        }
+
+        let installedExecutable = targetAppURL.appendingPathComponent("Contents/MacOS/uishot")
+        guard fm.isExecutableFile(atPath: installedExecutable.path) else {
+            throw AppUpdaterError.commandFailed("A atualização não pôde ser confirmada em \(targetAppURL.path).")
+        }
+
+        let relaunchScript = buildRelaunchScript(
             oldPid: ProcessInfo.processInfo.processIdentifier,
-            newAppPath: newAppURL.path,
             targetAppPath: targetAppURL.path,
             stagingDirPath: stagingDir.path
         )
-        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+        try relaunchScript.write(to: relaunchScriptURL, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: relaunchScriptURL.path)
 
-        let parentDir = targetAppURL.deletingLastPathComponent().path
-        if FileManager.default.isWritableFile(atPath: parentDir) {
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/bin/sh")
-            proc.arguments = ["-c", "/usr/bin/nohup /bin/sh \(singleQuote(scriptURL.path)) >/dev/null 2>&1 &"]
-            try proc.run()
-            proc.waitUntilExit()
-        } else {
-            let cmd = "/usr/bin/nohup /bin/sh \(singleQuote(scriptURL.path)) >/dev/null 2>&1 &"
-            let escapedCmd = cmd.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            proc.arguments = ["-e", "do shell script \"\(escapedCmd)\" with administrator privileges"]
-            try proc.run()
-            proc.waitUntilExit()
-            if proc.terminationStatus != 0 {
-                throw AppUpdaterError.commandFailed("Permissão de administrador negada para atualizar o aplicativo.")
-            }
-        }
+        // Executa o reinício sempre na sessão gráfica do usuário atual (nunca como root).
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = ["-c", "/usr/bin/nohup /bin/sh \(singleQuote(relaunchScriptURL.path)) </dev/null >/dev/null 2>&1 &"]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try proc.run()
+        proc.waitUntilExit()
     }
 }

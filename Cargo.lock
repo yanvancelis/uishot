@@ -2094,7 +2094,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "uishot-cdp"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2115,7 +2115,7 @@ dependencies = [
 
 [[package]]
 name = "uishot-cli"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "clap",
  "tokio",
@@ -2130,7 +2130,7 @@ dependencies = [
 
 [[package]]
 name = "uishot-core"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "percent-encoding",
  "serde",
@@ -2140,7 +2140,7 @@ dependencies = [
 
 [[package]]
 name = "uishot-ffi"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "thiserror 2.0.27",
  "tokio",
@@ -2154,7 +2154,7 @@ dependencies = [
 
 [[package]]
 name = "uishot-imaging"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "fast_image_resize",
  "image",
