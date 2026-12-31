@@ -198,11 +198,15 @@ private struct SafariAddressField: View {
             .padding(.trailing, 8)
         }
         .frame(minWidth: 320, idealWidth: 460, maxWidth: 560, minHeight: 28, maxHeight: 28)
+        .background(
+            Capsule(style: .continuous)
+                .fill(isEditing ? Color.primary.opacity(0.06) : Color.clear)
+        )
         .overlay(
             Capsule(style: .continuous)
                 .strokeBorder(
-                    isEditing ? Color.accentColor.opacity(0.55) : Color.clear,
-                    lineWidth: 1.5
+                    isEditing ? Color.accentColor.opacity(0.8) : Color.clear,
+                    lineWidth: 2
                 )
         )
         .contentShape(Capsule())
@@ -223,6 +227,28 @@ private struct SafariAddressField: View {
     }
 }
 
+private final class FocusAwareTextField: NSTextField {
+    var onFocusChange: ((Bool) -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        onFocusChange?(true)
+        super.mouseDown(with: event)
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok {
+            onFocusChange?(true)
+            if !stringValue.isEmpty {
+                DispatchQueue.main.async { [weak self] in
+                    self?.currentEditor()?.selectAll(nil)
+                }
+            }
+        }
+        return ok
+    }
+}
+
 private struct AddressNSTextField: NSViewRepresentable {
     @Binding var text: String
     @Binding var isEditing: Bool
@@ -233,8 +259,8 @@ private struct AddressNSTextField: NSViewRepresentable {
         Coordinator(self)
     }
 
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
+    func makeNSView(context: Context) -> FocusAwareTextField {
+        let field = FocusAwareTextField()
         field.delegate = context.coordinator
         field.isBordered = false
         field.drawsBackground = false
@@ -246,11 +272,17 @@ private struct AddressNSTextField: NSViewRepresentable {
         field.alignment = .left
         field.placeholderString = ""
         field.stringValue = text
+        field.onFocusChange = { [weak coordinator = context.coordinator] focused in
+            coordinator?.setEditing(focused)
+        }
         return field
     }
 
-    func updateNSView(_ nsView: NSTextField, context: Context) {
+    func updateNSView(_ nsView: FocusAwareTextField, context: Context) {
         context.coordinator.parent = self
+        nsView.onFocusChange = { [weak coordinator = context.coordinator] focused in
+            coordinator?.setEditing(focused)
+        }
         if nsView.stringValue != text {
             nsView.stringValue = text
         }
@@ -259,8 +291,9 @@ private struct AddressNSTextField: NSViewRepresentable {
             DispatchQueue.main.async {
                 guard let window = nsView.window else { return }
                 window.makeFirstResponder(nsView)
+                context.coordinator.setEditing(true)
                 if !nsView.stringValue.isEmpty {
-                    nsView.selectText(nil)
+                    nsView.currentEditor()?.selectAll(nil)
                 }
             }
         }
@@ -274,12 +307,18 @@ private struct AddressNSTextField: NSViewRepresentable {
             self.parent = parent
         }
 
-        func controlTextDidBeginEditing(_ obj: Notification) {
+        func setEditing(_ editing: Bool) {
+            if self.parent.isEditing == editing { return }
             DispatchQueue.main.async {
-                withAnimation(.easeOut(duration: 0.18)) {
-                    self.parent.isEditing = true
+                if self.parent.isEditing == editing { return }
+                withAnimation(.easeOut(duration: 0.16)) {
+                    self.parent.isEditing = editing
                 }
             }
+        }
+
+        func controlTextDidBeginEditing(_ obj: Notification) {
+            setEditing(true)
         }
 
         func controlTextDidChange(_ obj: Notification) {
@@ -291,20 +330,18 @@ private struct AddressNSTextField: NSViewRepresentable {
         }
 
         func controlTextDidEndEditing(_ obj: Notification) {
-            DispatchQueue.main.async {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    self.parent.isEditing = false
-                }
-            }
+            setEditing(false)
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
                 self.parent.onSubmit()
+                setEditing(false)
                 control.window?.makeFirstResponder(nil)
                 return true
             }
             if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                setEditing(false)
                 control.window?.makeFirstResponder(nil)
                 return true
             }
