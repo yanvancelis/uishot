@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 export PATH="$HOME/.cargo/bin:$PATH"
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 
 echo "▸ Compilando ps-ffi (release)…"
 cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p ps-ffi --release --lib --bin uniffi-bindgen
