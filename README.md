@@ -160,3 +160,7 @@ Os testes ponta a ponta em `crates/uishot-cli/tests/e2e_capture.rs` iniciam um s
 | Bundle `uishot.app` | 872 MB (DMG 305 MB) | **11 MB** (link estático `libuishot_ffi.a` com TLS e downloader) |
 | Binário CLI `uishot` (release) | não havia | **7.9 MB** (standalone com TLS e downloader) |
 | Lote 18 prints 2x full-page (9 presets x 2 temas, thumbnails WebP e ZIP) | sequencial | **5.93 s** (`rust-cdp 4x`) |
+
+## Licença
+
+Este projeto é distribuído sob a licença **GNU General Public License v3.0 (GPL-3.0-or-later)**. Veja o arquivo [LICENSE](LICENSE) para o texto completo.
