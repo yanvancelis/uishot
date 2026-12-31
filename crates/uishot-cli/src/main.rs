@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Parser)]
 #[command(
     name = "uishot",
-    about = "uishot CLI — captura HD em paralelo via Rust + CDP",
+    about = "uishot CLI, capture telas em alta definição de qualquer site pelo terminal",
     version
 )]
 struct Cli {
@@ -141,7 +141,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                             *pct_guard = Some(pct);
                             let dl_mb = p.downloaded_bytes as f64 / (1024.0 * 1024.0);
                             let tot_mb = p.total_bytes as f64 / (1024.0 * 1024.0);
-                            println!("  {} ({dl_mb:.1} / {tot_mb:.1} MB — {pct}%)", p.phase);
+                            println!("  {} ({dl_mb:.1} / {tot_mb:.1} MB, {pct}%)", p.phase);
                         }
                     } else if phase_changed {
                         println!("  {}", p.phase);

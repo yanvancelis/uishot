@@ -65,7 +65,7 @@ struct LivePreviewView: View {
                             .font(.system(size: 12).monospacedDigit())
                             .foregroundStyle(.secondary)
 
-                        Text("Download único — o uishot não precisa acessar outros apps.")
+                        Text("Download único, sem precisar acessar outros apps do seu Mac.")
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary.opacity(0.8))
                             .padding(.top, 2)
