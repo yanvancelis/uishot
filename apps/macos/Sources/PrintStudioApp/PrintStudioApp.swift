@@ -20,20 +20,73 @@ struct PrintStudioApp: App {
     var body: some Scene {
         WindowGroup("Print Studio") {
             ContentView(vm: vm)
-                .frame(minWidth: 980, minHeight: 640)
+                .frame(minWidth: 960, minHeight: 620)
         }
         .windowToolbarStyle(.unified)
-        .defaultSize(width: 1320, height: 860)
+        .defaultSize(width: 1180, height: 740)
         .commands {
-            CommandGroup(replacing: .newItem) {}
+            // Print Studio → Ajustes / Opções Avançadas
+            CommandGroup(replacing: .appSettings) {
+                Button("Opções Avançadas…") {
+                    vm.showAdvancedSheet = true
+                }
+                .keyboardShortcut(",", modifiers: [.command])
+            }
+
+            // Arquivo
+            CommandGroup(replacing: .newItem) {
+                Button("Abrir Endereço…") {
+                    vm.focusUrlTrigger += 1
+                }
+                .keyboardShortcut("l", modifiers: [.command])
+
+                Button("Colar e Ir") {
+                    vm.pasteAndGo()
+                }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+
+                Divider()
+
+                Button(vm.showCapturesOverlay ? "Fechar Galeria de Capturas" : "Ver Capturas") {
+                    vm.showCapturesOverlay.toggle()
+                }
+                .keyboardShortcut("g", modifiers: [.command])
+                .disabled(vm.shots.isEmpty && !vm.isBusy && !vm.showCapturesOverlay)
+
+                Button("Salvar Todas (ZIP)…") {
+                    vm.exportAllZip()
+                }
+                .keyboardShortcut("s", modifiers: [.command])
+                .disabled(vm.shots.isEmpty)
+
+                Button("Mostrar Pasta no Finder") {
+                    vm.openOutputFolder()
+                }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+
+                Button("Escolher Pasta de Saída…") {
+                    vm.chooseOutputDirectory()
+                }
+                .keyboardShortcut("o", modifiers: [.command, .option])
+
+                Divider()
+
+                Button("Limpar Capturas da Sessão") {
+                    vm.clearShots()
+                }
+                .keyboardShortcut(.delete, modifiers: [.command])
+                .disabled(vm.shots.isEmpty)
+            }
+
+            // Captura
             CommandMenu("Captura") {
-                Button("Capturar lote") {
+                Button("Capturar Agora") {
                     vm.startCapture()
                 }
                 .keyboardShortcut("r", modifiers: [.command])
                 .disabled(vm.isBusy || !vm.canCapture)
 
-                Button("Cancelar captura") {
+                Button("Cancelar Captura") {
                     vm.cancelCapture()
                 }
                 .keyboardShortcut(".", modifiers: [.command])
@@ -41,24 +94,245 @@ struct PrintStudioApp: App {
 
                 Divider()
 
-                Button("Exportar ZIP…") {
-                    vm.exportAllZip()
+                Button {
+                    vm.captureMode = .parallel
+                } label: {
+                    Label("Modo Paralelo", systemImage: vm.captureMode == .parallel ? "checkmark" : "")
                 }
-                .keyboardShortcut("s", modifiers: [.command])
-                .disabled(vm.shots.isEmpty)
+                .keyboardShortcut("1", modifiers: [.command, .option])
+
+                Button {
+                    vm.captureMode = .live
+                } label: {
+                    Label("Modo Ao Vivo (sem reload)", systemImage: vm.captureMode == .live ? "checkmark" : "")
+                }
+                .keyboardShortcut("2", modifiers: [.command, .option])
+
+                Button {
+                    vm.fullPage.toggle()
+                } label: {
+                    Label("Página Completa", systemImage: vm.fullPage ? "checkmark" : "")
+                }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
 
                 Divider()
 
-                Button("Focar endereço") {
-                    vm.focusUrlTrigger += 1
-                }
-                .keyboardShortcut("l", modifiers: [.command])
+                Menu("Escala (DPI)") {
+                    Button {
+                        vm.scale = 1
+                    } label: {
+                        Label("1x (Padrão)", systemImage: vm.scale == 1 ? "checkmark" : "")
+                    }
+                    .keyboardShortcut("1", modifiers: [.control])
 
-                Button("Recarregar preview") {
+                    Button {
+                        vm.scale = 2
+                    } label: {
+                        Label("2x (Retina)", systemImage: vm.scale == 2 ? "checkmark" : "")
+                    }
+                    .keyboardShortcut("2", modifiers: [.control])
+
+                    Button {
+                        vm.scale = 3
+                    } label: {
+                        Label("3x (Super Retina)", systemImage: vm.scale == 3 ? "checkmark" : "")
+                    }
+                    .keyboardShortcut("3", modifiers: [.control])
+                }
+
+                Menu("Temas") {
+                    Button {
+                        vm.toggleTheme("light")
+                    } label: {
+                        Label("Claro", systemImage: vm.selectedThemes.contains("light") ? "checkmark" : "")
+                    }
+                    .keyboardShortcut("l", modifiers: [.control])
+
+                    Button {
+                        vm.toggleTheme("dark")
+                    } label: {
+                        Label("Escuro", systemImage: vm.selectedThemes.contains("dark") ? "checkmark" : "")
+                    }
+                    .keyboardShortcut("d", modifiers: [.control])
+
+                    Divider()
+
+                    Button("Ambos os Temas") {
+                        vm.setBothThemes()
+                    }
+                    .keyboardShortcut("b", modifiers: [.control])
+                }
+
+                Menu("Formato de Saída") {
+                    Button {
+                        vm.format = "png"
+                    } label: {
+                        Label("PNG", systemImage: vm.format == "png" ? "checkmark" : "")
+                    }
+
+                    Button {
+                        vm.format = "webp"
+                    } label: {
+                        Label("WebP", systemImage: vm.format == "webp" ? "checkmark" : "")
+                    }
+
+                    Divider()
+
+                    Button {
+                        vm.optimizePng.toggle()
+                    } label: {
+                        Label("Otimizar PNG (oxipng)", systemImage: vm.optimizePng ? "checkmark" : "")
+                    }
+                    .disabled(vm.format != "png")
+                }
+
+                Menu("Concorrência CDP") {
+                    ForEach(1...6, id: \.self) { level in
+                        Button {
+                            vm.concurrency = level
+                        } label: {
+                            Label("\(level)× workers", systemImage: vm.concurrency == level ? "checkmark" : "")
+                        }
+                    }
+                }
+
+                Divider()
+
+                Button("Opções Avançadas…") {
+                    vm.showAdvancedSheet = true
+                }
+            }
+
+            // Dispositivos
+            CommandMenu("Dispositivos") {
+                Button {
+                    vm.togglePreset("mobile-app")
+                } label: {
+                    Label("Mobile · 390", systemImage: vm.selectedPresetIds.contains("mobile-app") ? "checkmark" : "")
+                }
+                .keyboardShortcut("1", modifiers: [.command])
+
+                Button {
+                    vm.togglePreset("tablet-app")
+                } label: {
+                    Label("Tablet · 820", systemImage: vm.selectedPresetIds.contains("tablet-app") ? "checkmark" : "")
+                }
+                .keyboardShortcut("2", modifiers: [.command])
+
+                Button {
+                    vm.togglePreset("desktop-app")
+                } label: {
+                    Label("Desktop · 1440", systemImage: vm.selectedPresetIds.contains("desktop-app") ? "checkmark" : "")
+                }
+                .keyboardShortcut("3", modifiers: [.command])
+
+                Divider()
+
+                Button("Selecionar Todos os Principais") {
+                    vm.selectPrimaryDevices()
+                }
+
+                Divider()
+
+                Menu("Presets Extras (Web & Social)") {
+                    ForEach(vm.extraPresets, id: \.id) { preset in
+                        Button {
+                            vm.toggleExtraPreset(preset.id)
+                        } label: {
+                            Label(
+                                "\(preset.label) · \(preset.width)×\(preset.height)",
+                                systemImage: vm.selectedPresetIds.contains(preset.id) ? "checkmark" : ""
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Preview
+            CommandMenu("Preview") {
+                Button("Carregar Endereço no Preview") {
+                    vm.loadUrlInPreview()
+                }
+                .keyboardShortcut(.return, modifiers: [.command])
+                .disabled(vm.urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                Button("Recarregar") {
                     vm.reloadPreview()
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(!vm.isLiveActive)
+
+                Button("Voltar") {
+                    vm.goBack()
+                }
+                .keyboardShortcut("[", modifiers: [.command])
+                .disabled(!vm.isLiveActive)
+
+                Button("Avançar") {
+                    vm.goForward()
+                }
+                .keyboardShortcut("]", modifiers: [.command])
+                .disabled(!vm.isLiveActive)
+
+                Divider()
+
+                Menu("Viewport do Preview") {
+                    Button {
+                        vm.selectPreviewPreset("desktop-app")
+                    } label: {
+                        Label("Desktop (1440×900)", systemImage: vm.previewPresetId == "desktop-app" ? "checkmark" : "")
+                    }
+                    .keyboardShortcut("d", modifiers: [.command, .option])
+
+                    Button {
+                        vm.selectPreviewPreset("tablet-app")
+                    } label: {
+                        Label("Tablet (820×1180)", systemImage: vm.previewPresetId == "tablet-app" ? "checkmark" : "")
+                    }
+                    .keyboardShortcut("t", modifiers: [.command, .option])
+
+                    Button {
+                        vm.selectPreviewPreset("mobile-app")
+                    } label: {
+                        Label("Mobile (390×844)", systemImage: vm.previewPresetId == "mobile-app" ? "checkmark" : "")
+                    }
+                    .keyboardShortcut("m", modifiers: [.command, .option])
+                }
+
+                Menu("Tema do Preview") {
+                    Button {
+                        vm.setPreviewTheme("light")
+                    } label: {
+                        Label("Claro", systemImage: vm.previewTheme == "light" ? "checkmark" : "")
+                    }
+
+                    Button {
+                        vm.setPreviewTheme("dark")
+                    } label: {
+                        Label("Escuro", systemImage: vm.previewTheme == "dark" ? "checkmark" : "")
+                    }
+                }
+
+                Divider()
+
+                Button("Encerrar Sessão do Preview") {
+                    vm.closeLiveSession()
+                }
+                .disabled(!vm.isLiveActive)
+            }
+
+            // Visualizar
+            CommandGroup(after: .sidebar) {
+                Button(vm.showCapturesOverlay ? "Ocultar Galeria de Capturas" : "Mostrar Galeria de Capturas") {
+                    vm.showCapturesOverlay.toggle()
+                }
+                .disabled(vm.shots.isEmpty && !vm.isBusy && !vm.showCapturesOverlay)
+
+                Button("Quick Look da Última Captura") {
+                    vm.inspectLatestShot()
+                }
+                .keyboardShortcut("y", modifiers: [.command])
+                .disabled(vm.shots.isEmpty)
             }
         }
     }

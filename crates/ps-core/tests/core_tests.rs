@@ -7,10 +7,13 @@ use ps_core::{
 #[test]
 fn presets_match_legacy_catalog() {
     let presets = default_presets();
-    assert_eq!(presets.len(), 9);
+    assert_eq!(presets.len(), 10);
     let desktop = find_preset("desktop-app").unwrap();
     assert_eq!((desktop.width, desktop.height), (1440, 900));
     assert_eq!(desktop.pixel_size(PrintScale::X2), (2880, 1800));
+    let tablet = find_preset("tablet-app").unwrap();
+    assert!(tablet.mobile);
+    assert_eq!((tablet.width, tablet.height), (820, 1180));
     let mobile = find_preset("mobile-app").unwrap();
     assert!(mobile.mobile);
     assert_eq!((mobile.width, mobile.height), (390, 844));

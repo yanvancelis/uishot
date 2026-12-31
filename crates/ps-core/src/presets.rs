@@ -168,6 +168,15 @@ pub fn default_presets() -> Vec<Preset> {
             group: PresetGroup::App,
         },
         Preset {
+            id: "tablet-app".into(),
+            label: "Tablet".into(),
+            hint: "820×1180 · iPad".into(),
+            width: 820,
+            height: 1180,
+            mobile: true,
+            group: PresetGroup::App,
+        },
+        Preset {
             id: "mobile-app-large".into(),
             label: "Mobile large".into(),
             hint: "430×932 · Pro Max".into(),

@@ -38,6 +38,10 @@ struct StudioShot: Identifiable, Hashable {
         }
         return String(format: "%.0f KB", kb)
     }
+
+    var displayTheme: String {
+        theme == "dark" ? "Escuro" : "Claro"
+    }
 }
 
 private final class CaptureCallbackBridge: CaptureEventListener, @unchecked Sendable {
@@ -63,13 +67,16 @@ private final class FrameCallbackBridge: LiveFrameListener, @unchecked Sendable 
 @Observable
 @MainActor
 final class StudioViewModel {
+    static let primaryDeviceIds: [String] = ["mobile-app", "tablet-app", "desktop-app"]
+    private static let outputDirDefaultsKey = "outputBaseDirectory"
+
     let engine: PrintStudioEngine
     let presets: [FfiPreset]
     let browserInfo: String?
 
     var urlText: String = ""
-    var selectedPresetIds: Set<String> = ["desktop-app", "mobile-app"]
-    var selectedThemes: Set<String> = ["dark", "light"]
+    var selectedPresetIds: Set<String> = ["mobile-app", "tablet-app", "desktop-app"]
+    var selectedThemes: Set<String> = ["light", "dark"]
     var scale: UInt8 = 2
     var fullPage: Bool = true
     var format: String = "png"
@@ -80,6 +87,7 @@ final class StudioViewModel {
     var captureMode: CaptureMode = .parallel
 
     var previewPresetId: String = "desktop-app"
+    var previewTheme: String = "light"
     var previewImage: CGImage?
     var previewCssSize: CGSize = CGSize(width: 1440, height: 900)
     var isLiveActive: Bool = false
@@ -95,12 +103,27 @@ final class StudioViewModel {
     var quickLookURL: URL?
     var focusUrlTrigger: Int = 0
 
+    var showCapturesOverlay: Bool = false
+    var showAdvancedSheet: Bool = false
+    var savedAllFeedback: Bool = false
+    var lastCapturedUrl: String = ""
+
+    var outputBaseDirectory: URL
+    var lastRunDirectory: URL?
+
     private var activeJobId: String?
 
     init() {
         self.engine = PrintStudioEngine()
         self.presets = self.engine.listPresets()
         self.browserInfo = self.engine.detectBrowser()
+
+        if let saved = UserDefaults.standard.string(forKey: Self.outputDirDefaultsKey), !saved.isEmpty {
+            self.outputBaseDirectory = URL(fileURLWithPath: saved, isDirectory: true)
+        } else {
+            self.outputBaseDirectory = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Pictures/Capturas", isDirectory: true)
+        }
     }
 
     var jobCount: Int {
@@ -111,45 +134,107 @@ final class StudioViewModel {
         !urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && jobCount > 0
     }
 
-    var appPresets: [FfiPreset] { presets.filter { $0.group == "app" } }
+    var progressFraction: Double {
+        guard progressTotal > 0 else { return 0 }
+        return min(1.0, max(0.0, Double(progressDone) / Double(progressTotal)))
+    }
 
-    func presets(in group: String) -> [FfiPreset] {
-        presets.filter { $0.group == group }
+    var outputDisplayPath: String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let path = outputBaseDirectory.path
+        if path.hasPrefix(home) {
+            return "~" + path.dropFirst(home.count)
+        }
+        return path
+    }
+
+    var scaleHint: String {
+        switch scale {
+        case 1: return "1× usa resolução padrão (arquivos menores)."
+        case 3: return "3× é ideal para telas Super Retina e impressão."
+        default: return "2× é o padrão de telas Retina."
+        }
+    }
+
+    var primaryPresets: [FfiPreset] {
+        Self.primaryDeviceIds.compactMap { id in presets.first { $0.id == id } }
+    }
+
+    var extraPresets: [FfiPreset] {
+        let primarySet = Set(Self.primaryDeviceIds)
+        return presets.filter { !primarySet.contains($0.id) }
+    }
+
+    var selectedExtraPresets: [FfiPreset] {
+        extraPresets.filter { selectedPresetIds.contains($0.id) }
+    }
+
+    func preset(byId id: String) -> FfiPreset? {
+        presets.first { $0.id == id }
+    }
+
+    func deviceLabel(for presetId: String) -> String {
+        switch presetId {
+        case "mobile-app": return "Mobile"
+        case "tablet-app": return "Tablet"
+        case "desktop-app": return "Desktop"
+        default: return preset(byId: presetId)?.label ?? presetId
+        }
     }
 
     func togglePreset(_ id: String) {
         if selectedPresetIds.contains(id) {
+            guard selectedPresetIds.count > 1 else { return }
             selectedPresetIds.remove(id)
         } else {
             selectedPresetIds.insert(id)
         }
     }
 
-    func toggleGroup(_ group: String) {
-        let ids = presets(in: group).map(\.id)
-        let allOn = ids.allSatisfy { selectedPresetIds.contains($0) }
-        if allOn {
-            for id in ids { selectedPresetIds.remove(id) }
-        } else {
-            for id in ids { selectedPresetIds.insert(id) }
-        }
+    func toggleExtraPreset(_ id: String) {
+        togglePreset(id)
+    }
+
+    func selectPrimaryDevices() {
+        selectedPresetIds = Set(Self.primaryDeviceIds)
     }
 
     func toggleTheme(_ theme: String) {
         if selectedThemes.contains(theme) {
+            guard selectedThemes.count > 1 else { return }
             selectedThemes.remove(theme)
         } else {
             selectedThemes.insert(theme)
         }
     }
 
+    func setBothThemes() {
+        selectedThemes = ["light", "dark"]
+    }
+
+    func setPreviewTheme(_ theme: String) {
+        previewTheme = theme
+        if isLiveActive {
+            engine.liveSetTheme(theme: theme)
+        }
+    }
+
     func selectPreviewPreset(_ id: String) {
         previewPresetId = id
-        guard let preset = presets.first(where: { $0.id == id }) else { return }
+        guard let preset = preset(byId: id) else { return }
         previewCssSize = CGSize(width: Int(preset.width), height: Int(preset.height))
         if isLiveActive {
             engine.liveResize(width: preset.width, height: preset.height, mobile: preset.mobile)
         }
+    }
+
+    func pasteAndGo() {
+        guard let raw = NSPasteboard.general.string(forType: .string)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !raw.isEmpty
+        else { return }
+        urlText = raw
+        loadUrlInPreview()
     }
 
     func loadUrlInPreview() {
@@ -168,10 +253,10 @@ final class StudioViewModel {
             }
         }
 
-        guard let preset = presets.first(where: { $0.id == previewPresetId }) ?? presets.first else {
+        guard let preset = preset(byId: previewPresetId) ?? presets.first else {
             return
         }
-        let theme = selectedThemes.contains("dark") ? "dark" : "light"
+        let theme = previewTheme
         isOpeningLive = true
         statusText = "Abrindo preview…"
 
@@ -221,6 +306,14 @@ final class StudioViewModel {
         }
     }
 
+    func closeLiveSession() {
+        engine.liveClose()
+        isLiveActive = false
+        isOpeningLive = false
+        previewImage = nil
+        statusText = ""
+    }
+
     func reloadPreview() {
         engine.liveReload()
     }
@@ -228,22 +321,51 @@ final class StudioViewModel {
     func goBack() { engine.liveGoBack() }
     func goForward() { engine.liveGoForward() }
 
+    private func makeRunDirectory(for rawUrl: String) -> URL? {
+        let slug: String
+        if let parsed = URL(string: rawUrl.contains("://") ? rawUrl : "https://\(rawUrl)"),
+           let host = parsed.host, !host.isEmpty {
+            slug = host
+                .replacingOccurrences(of: "www.", with: "")
+                .replacingOccurrences(of: ".", with: "-")
+        } else {
+            slug = "captura"
+        }
+
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyyMMdd_HHmmss"
+        let stamp = fmt.string(from: Date())
+        let runDir = outputBaseDirectory.appendingPathComponent("\(slug)_\(stamp)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
+            return runDir
+        } catch {
+            return nil
+        }
+    }
+
     func startCapture() {
         guard !isBusy, canCapture else { return }
+        let rawUrl = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
         errorMessage = nil
         shots = []
+        savedAllFeedback = false
+        lastCapturedUrl = rawUrl
         isBusy = true
         progressDone = 0
         progressTotal = jobCount
         statusText = "Iniciando…"
 
+        let runDir = makeRunDirectory(for: rawUrl)
+        lastRunDirectory = runDir
+
         let orderedPresetIds = presets
             .map(\.id)
             .filter { selectedPresetIds.contains($0) }
-        let orderedThemes = ["dark", "light"].filter { selectedThemes.contains($0) }
+        let orderedThemes = ["light", "dark"].filter { selectedThemes.contains($0) }
 
         let req = FfiCaptureRequest(
-            url: urlText.trimmingCharacters(in: .whitespacesAndNewlines),
+            url: rawUrl,
             presetIds: orderedPresetIds,
             themes: orderedThemes,
             scale: scale,
@@ -256,7 +378,7 @@ final class StudioViewModel {
             format: format,
             optimizePng: optimizePng,
             concurrency: UInt32(concurrency),
-            outputDir: nil,
+            outputDir: runDir?.path,
             inheritLiveCookies: isLiveActive
         )
 
@@ -277,6 +399,18 @@ final class StudioViewModel {
         guard let jobId = activeJobId else { return }
         engine.cancelBatch(jobId: jobId)
         statusText = "Cancelando…"
+    }
+
+    func clearShots() {
+        shots = []
+        showCapturesOverlay = false
+        savedAllFeedback = false
+        statusText = ""
+    }
+
+    func inspectLatestShot() {
+        guard let last = shots.last else { return }
+        quickLookURL = last.fileURL
     }
 
     private func handleCaptureEvent(_ event: FfiCaptureEvent) {
@@ -310,10 +444,13 @@ final class StudioViewModel {
                     elapsedMs: shot.elapsedMs
                 )
             )
-        case .done(_, let done, let elapsedMs, _, _):
+        case .done(_, let done, let elapsedMs, _, let outputDir):
             isBusy = false
             activeJobId = nil
             progressDone = Int(done)
+            if !outputDir.isEmpty {
+                lastRunDirectory = URL(fileURLWithPath: outputDir, isDirectory: true)
+            }
             statusText = String(format: "%d print(s) em %.2fs", done, Double(elapsedMs) / 1000.0)
         case .cancelled(let done, let total):
             isBusy = false
@@ -325,6 +462,28 @@ final class StudioViewModel {
             errorMessage = error
             statusText = ""
         }
+    }
+
+    func chooseOutputDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Selecionar"
+        panel.message = "Escolha onde as capturas serão salvas."
+        panel.directoryURL = outputBaseDirectory
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        outputBaseDirectory = url
+        UserDefaults.standard.set(url.path, forKey: Self.outputDirDefaultsKey)
+    }
+
+    func openOutputFolder() {
+        let target = lastRunDirectory ?? outputBaseDirectory
+        if !FileManager.default.fileExists(atPath: target.path) {
+            try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        }
+        NSWorkspace.shared.open(target)
     }
 
     func saveSingleShot(_ shot: StudioShot) {
@@ -349,7 +508,7 @@ final class StudioViewModel {
             return
         }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "prints.zip"
+        panel.nameFieldStringValue = "capturas.zip"
         panel.allowedContentTypes = [.zip]
         guard panel.runModal() == .OK, let dest = panel.url else { return }
 
@@ -358,6 +517,11 @@ final class StudioViewModel {
             let size = try engine.exportZip(entries: entries, destPath: dest.path)
             let kb = Double(size) / 1024.0
             statusText = String(format: "ZIP salvo (%.1f KB)", kb)
+            savedAllFeedback = true
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                self?.savedAllFeedback = false
+            }
             NSWorkspace.shared.activateFileViewerSelecting([dest])
         } catch {
             errorMessage = error.localizedDescription

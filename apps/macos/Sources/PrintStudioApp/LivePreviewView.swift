@@ -6,63 +6,12 @@ struct LivePreviewView: View {
     @Bindable var vm: StudioViewModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                HStack(spacing: 6) {
-                    Text("Preview")
-                        .foregroundStyle(.secondary)
-                    if let preset = vm.presets.first(where: { $0.id == vm.previewPresetId }) {
-                        Text(preset.label)
-                            .fontWeight(.semibold)
-                    }
-                    if vm.isLiveActive {
-                        Circle()
-                            .fill(Color.green)
-                            .frame(width: 6, height: 6)
-                        Text("Ao vivo (CDP)")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .font(.system(size: 12))
+        ZStack {
+            Color(nsColor: .underPageBackgroundColor)
+                .ignoresSafeArea()
 
-                Spacer()
-
-                HStack(spacing: 4) {
-                    ForEach(vm.appPresets, id: \.id) { preset in
-                        let active = vm.previewPresetId == preset.id
-                        Button {
-                            vm.selectPreviewPreset(preset.id)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(preset.mobile ? (preset.id == "mobile-app-large" ? "Mobile+" : "Mobile") : "Desktop")
-                                Text("\(preset.width)×\(preset.height)")
-                                    .foregroundStyle(.tertiary)
-                                    .monospacedDigit()
-                            }
-                            .font(.system(size: 11, weight: .medium))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(active ? Color.accentColor.opacity(0.16) : Color.clear)
-                            .foregroundStyle(active ? Color.accentColor : Color.secondary)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(vm.isBusy)
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Color(nsColor: .black).opacity(0.88))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10)
-                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
-                    )
-
-                if let image = vm.previewImage {
+            if let image = vm.previewImage {
+                VStack(spacing: 0) {
                     LiveCanvasView(
                         image: image,
                         cssSize: vm.previewCssSize,
@@ -76,33 +25,99 @@ struct LivePreviewView: View {
                             vm.engine.liveKey(eventType: type, text: text, key: key)
                         }
                     )
-                    .padding(14)
-                } else if vm.isOpeningLive {
-                    VStack(spacing: 10) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Conectando ao Chromium via CDP…")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    VStack(spacing: 10) {
-                        Image(systemName: "camera.viewfinder")
-                            .font(.system(size: 36, weight: .light))
-                            .foregroundStyle(.secondary)
-                        Text("Cole uma URL na barra superior e pressione Enter para abrir o preview ao vivo.")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                        Text("Ou clique direto em Capturar para rodar o lote em paralelo sem abrir o preview.")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(nsColor: vm.previewTheme == "dark" ? .black : .white))
+                    .clipShape(
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: 10,
+                            bottomLeadingRadius: 0,
+                            bottomTrailingRadius: 0,
+                            topTrailingRadius: 10,
+                            style: .continuous
+                        )
+                    )
+                    .overlay(
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: 10,
+                            bottomLeadingRadius: 0,
+                            bottomTrailingRadius: 0,
+                            topTrailingRadius: 10,
+                            style: .continuous
+                        )
+                        .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
+                    )
+                    .shadow(color: .black.opacity(0.14), radius: 14, y: 4)
                 }
+                .padding(.top, 24)
+                .padding(.horizontal, 28)
+            } else if vm.isOpeningLive {
+                VStack(spacing: 12) {
+                    ProgressView()
+                        .controlSize(.regular)
+                    Text("Abrindo preview ao vivo…")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    DevicesIllustration()
+                        .foregroundStyle(.secondary.opacity(0.75))
+                        .padding(.bottom, 16)
+
+                    Text("Capture qualquer página em alta qualidade")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.bottom, 6)
+
+                    HStack(spacing: 4) {
+                        Text("Digite um endereço acima e pressione")
+                            .foregroundStyle(.secondary)
+                        Text("↩")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(Color.primary.opacity(0.08))
+                            )
+                    }
+                    .font(.system(size: 13))
+                }
+                .multilineTextAlignment(.center)
+                .padding(32)
             }
-            .padding(.horizontal, 16)
         }
+    }
+}
+
+private struct DevicesIllustration: View {
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .strokeBorder(lineWidth: 2)
+                .frame(width: 40, height: 28)
+                .offset(x: -18, y: -12)
+
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                .fill(Color(nsColor: .underPageBackgroundColor))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .strokeBorder(lineWidth: 2)
+                )
+                .frame(width: 18, height: 26)
+                .offset(x: -6, y: -2)
+
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .fill(Color(nsColor: .underPageBackgroundColor))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .strokeBorder(lineWidth: 2)
+                )
+                .frame(width: 12, height: 21)
+                .offset(x: 4, y: 2)
+        }
+        .frame(width: 72, height: 50)
     }
 }
 
@@ -150,7 +165,7 @@ private final class LiveCanvasNSView: NSView {
         let h = cssSize.height * scale
         return CGRect(
             x: (bounds.width - w) / 2,
-            y: (bounds.height - h) / 2,
+            y: bounds.height - h,
             width: w,
             height: h
         )
@@ -161,7 +176,6 @@ private final class LiveCanvasNSView: NSView {
         let rect = imageRect()
         guard rect.contains(local), rect.width > 0, rect.height > 0 else { return nil }
         let nx = (local.x - rect.minX) / rect.width
-        // Em AppKit a origem é inferior-esquerda; em CDP é superior-esquerda.
         let ny = 1.0 - ((local.y - rect.minY) / rect.height)
         return (Double(nx * cssSize.width), Double(ny * cssSize.height))
     }
@@ -171,9 +185,6 @@ private final class LiveCanvasNSView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext, let img = currentImage else { return }
         let rect = imageRect()
         ctx.saveGState()
-        let path = CGPath(roundedRect: rect, cornerWidth: 6, cornerHeight: 6, transform: nil)
-        ctx.addPath(path)
-        ctx.clip()
         ctx.interpolationQuality = .high
         ctx.draw(img, in: rect)
         ctx.restoreGState()
