@@ -3,6 +3,7 @@ pub mod browser;
 pub mod crawl;
 pub mod download;
 pub mod live;
+pub mod localhost;
 pub mod protocol;
 
 pub use batch::capture_batch;
@@ -16,6 +17,7 @@ pub use download::{
     DownloadProgress,
 };
 pub use live::{LiveFrame, LiveSession};
+pub use localhost::{discover_localhost_services, LocalhostService};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CdpError {

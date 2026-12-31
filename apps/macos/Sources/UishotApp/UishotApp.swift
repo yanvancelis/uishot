@@ -318,13 +318,13 @@ struct UishotApp: App {
                     vm.goBack()
                 }
                 .keyboardShortcut("[", modifiers: [.command])
-                .disabled(!vm.isLiveActive)
+                .disabled(!vm.isLiveActive || !vm.canGoBack)
 
                 Button("Avançar") {
                     vm.goForward()
                 }
                 .keyboardShortcut("]", modifiers: [.command])
-                .disabled(!vm.isLiveActive)
+                .disabled(!vm.isLiveActive || !vm.canGoForward)
 
                 Divider()
 

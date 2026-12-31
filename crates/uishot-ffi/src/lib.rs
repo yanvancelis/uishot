@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use uishot_cdp::{
-    capture_batch, discover_all_browsers, discover_browser, discover_routes,
-    download_chrome_for_testing, probe_browser_version, BrowserBinary, DownloadProgress,
-    LiveFrame, LiveSession,
+    capture_batch, discover_all_browsers, discover_browser, discover_localhost_services,
+    discover_routes, download_chrome_for_testing, probe_browser_version, BrowserBinary,
+    DownloadProgress, LiveFrame, LiveSession,
 };
 use uishot_core::{
     assert_capture_url, default_presets, normalize_url, resolve_custom_viewport, CaptureEvent,
@@ -146,6 +146,17 @@ pub struct FfiLiveFrame {
     pub css_width: u32,
     pub css_height: u32,
     pub current_url: String,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiLocalhostService {
+    pub port: u16,
+    pub url: String,
+    pub display_address: String,
+    pub title: String,
+    pub process_name: String,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -435,6 +446,22 @@ impl UishotEngine {
             .collect()
     }
 
+    pub fn list_localhost_services(&self) -> Vec<FfiLocalhostService> {
+        self.rt.block_on(async move {
+            discover_localhost_services()
+                .await
+                .into_iter()
+                .map(|s| FfiLocalhostService {
+                    port: s.port,
+                    url: s.url,
+                    display_address: s.display_address,
+                    title: s.title,
+                    process_name: s.process_name,
+                })
+                .collect()
+        })
+    }
+
     pub fn set_preferred_browser(&self, path: Option<String>) {
         let next = path
             .map(|p| p.trim().to_string())
@@ -707,6 +734,8 @@ impl UishotEngine {
                     css_width: frame.css_width,
                     css_height: frame.css_height,
                     current_url: frame.current_url,
+                    can_go_back: frame.can_go_back,
+                    can_go_forward: frame.can_go_forward,
                 });
             });
 

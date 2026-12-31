@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import SwiftUI
+import UishotFFI
 
 struct LivePreviewView: View {
     @Bindable var vm: StudioViewModel
@@ -164,6 +165,16 @@ struct LivePreviewView: View {
                             )
                             .padding(.top, 18)
                         }
+
+                        if !vm.localhostServices.isEmpty {
+                            LocalhostServicesSection(
+                                services: vm.localhostServices,
+                                isScanning: vm.isScanningLocalhost,
+                                onRefresh: { vm.refreshLocalhostServices() },
+                                onSelect: { service in vm.openLocalhostService(service) }
+                            )
+                            .padding(.top, 26)
+                        }
                     }
                     .multilineTextAlignment(.center)
                     .padding(32)
@@ -181,6 +192,116 @@ struct LivePreviewView: View {
                     )
                 )
             }
+        }
+    }
+}
+
+private struct LocalhostServicesSection: View {
+    let services: [FfiLocalhostService]
+    let isScanning: Bool
+    let onRefresh: () -> Void
+    let onSelect: (FfiLocalhostService) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("Servidores locais em execução")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                if isScanning {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .frame(width: 18, height: 18)
+                } else {
+                    Button(action: onRefresh) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20, height: 20)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Atualizar servidores locais")
+                }
+            }
+            .padding(.horizontal, 4)
+
+            if services.count > 4 {
+                ScrollView(.vertical, showsIndicators: true) {
+                    rowsList
+                }
+                .frame(maxHeight: 240)
+            } else {
+                rowsList
+            }
+        }
+        .frame(maxWidth: 440)
+        .multilineTextAlignment(.leading)
+    }
+
+    private var rowsList: some View {
+        VStack(spacing: 6) {
+            ForEach(services, id: \.port) { service in
+                LocalhostServerRow(service: service) {
+                    onSelect(service)
+                }
+            }
+        }
+    }
+}
+
+private struct LocalhostServerRow: View {
+    let service: FfiLocalhostService
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(Color(red: 0x32 / 255.0, green: 0xD7 / 255.0, blue: 0x4B / 255.0))
+                    .frame(width: 8, height: 8)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(service.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    Text(service.displayAddress)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(isHovered ? Color.uishotAccent : Color.secondary.opacity(0.6))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isHovered ? Color.primary.opacity(0.08) : Color.primary.opacity(0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        isHovered ? Color.uishotAccent.opacity(0.45) : Color.primary.opacity(0.08),
+                        lineWidth: 1
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovered = hovering
         }
     }
 }

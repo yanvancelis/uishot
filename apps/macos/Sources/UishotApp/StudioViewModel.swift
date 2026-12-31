@@ -193,8 +193,14 @@ final class StudioViewModel {
     var previewCssSize: CGSize = CGSize(width: 920, height: 680)
     var isLiveActive: Bool = false
     var isOpeningLive: Bool = false
+    var canGoBack: Bool = false
+    var canGoForward: Bool = false
     var isEditingAddress: Bool = false
     private var lastObservedLiveUrl: String = ""
+
+    var localhostServices: [FfiLocalhostService] = []
+    var isScanningLocalhost: Bool = false
+    private var periodicLocalhostTask: Task<Void, Never>?
 
     var isBusy: Bool = false
     var progressDone: Int = 0
@@ -276,6 +282,41 @@ final class StudioViewModel {
         if self.autoCheckUpdates {
             self.startPeriodicUpdateChecks()
         }
+
+        self.startPeriodicLocalhostScan()
+    }
+
+    private func startPeriodicLocalhostScan() {
+        periodicLocalhostTask?.cancel()
+        periodicLocalhostTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                if !self.isLiveActive && !self.isOpeningLive && !self.showCapturesOverlay {
+                    self.refreshLocalhostServices()
+                }
+                try? await Task.sleep(for: .seconds(6))
+            }
+        }
+    }
+
+    func refreshLocalhostServices() {
+        guard !isScanningLocalhost else { return }
+        isScanningLocalhost = true
+        let engineRef = self.engine
+        Task.detached { [weak self] in
+            let services = engineRef.listLocalhostServices()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.localhostServices = services
+                self.isScanningLocalhost = false
+            }
+        }
+    }
+
+    func openLocalhostService(_ service: FfiLocalhostService) {
+        isEditingAddress = false
+        urlText = service.url
+        loadUrlInPreview()
     }
 
     func setAutoCheckUpdates(_ enabled: Bool) {
@@ -789,10 +830,14 @@ final class StudioViewModel {
             let w = CGFloat(frame.cssWidth)
             let h = CGFloat(frame.cssHeight)
             let currentUrl = frame.currentUrl
+            let back = frame.canGoBack
+            let forward = frame.canGoForward
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.previewImage = cgImage
                 self.previewCssSize = CGSize(width: w, height: h)
+                if self.canGoBack != back { self.canGoBack = back }
+                if self.canGoForward != forward { self.canGoForward = forward }
                 if !currentUrl.isEmpty,
                    currentUrl != "about:blank",
                    currentUrl != self.lastObservedLiveUrl {
@@ -836,9 +881,12 @@ final class StudioViewModel {
         engine.liveClose()
         isLiveActive = false
         isOpeningLive = false
+        canGoBack = false
+        canGoForward = false
         lastObservedLiveUrl = ""
         previewImage = nil
         statusText = ""
+        refreshLocalhostServices()
     }
 
     func reloadPreview() {

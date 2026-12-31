@@ -25,6 +25,8 @@ pub struct LiveFrame {
     pub css_width: u32,
     pub css_height: u32,
     pub current_url: String,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
 }
 
 struct LiveViewportState {
@@ -33,6 +35,51 @@ struct LiveViewportState {
     mobile: bool,
     theme: PrintTheme,
     current_url: String,
+    can_go_back: bool,
+    can_go_forward: bool,
+}
+
+fn compute_history_flags(hist: &Value) -> (bool, bool) {
+    let idx = hist.get("currentIndex").and_then(Value::as_i64).unwrap_or(0);
+    let Some(entries) = hist.get("entries").and_then(Value::as_array) else {
+        return (false, false);
+    };
+    let can_go_back = idx > 0
+        && entries
+            .get((idx - 1) as usize)
+            .and_then(|e| e.get("url"))
+            .and_then(Value::as_str)
+            .is_some_and(|u| u != "about:blank");
+    let can_go_forward = (idx + 1) < entries.len() as i64
+        && entries
+            .get((idx + 1) as usize)
+            .and_then(|e| e.get("url"))
+            .and_then(Value::as_str)
+            .is_some_and(|u| u != "about:blank");
+    (can_go_back, can_go_forward)
+}
+
+async fn refresh_history_flags(
+    conn: &CdpConnection,
+    session_id: &str,
+    state: &Arc<Mutex<LiveViewportState>>,
+) {
+    let Ok(hist) = conn
+        .send(
+            Some(session_id),
+            "Page.getNavigationHistory",
+            json!({}),
+            Duration::from_secs(3),
+            None,
+        )
+        .await
+    else {
+        return;
+    };
+    let (can_go_back, can_go_forward) = compute_history_flags(&hist);
+    let mut st = state.lock().await;
+    st.can_go_back = can_go_back;
+    st.can_go_forward = can_go_forward;
 }
 
 /// Sessão Chromium interativa persistente (screencast + input forwarding + captura sem reload).
@@ -121,6 +168,8 @@ impl LiveSession {
             mobile,
             theme,
             current_url: url.to_string(),
+            can_go_back: false,
+            can_go_forward: false,
         }));
 
         let mut events = conn.subscribe();
@@ -149,6 +198,12 @@ impl LiveSession {
                                             state_evt.lock().await.current_url = href.to_string();
                                         }
                                     }
+                                    let c = conn_evt.clone();
+                                    let s = sid_evt.clone();
+                                    let st = Arc::clone(&state_evt);
+                                    tokio::spawn(async move {
+                                        refresh_history_flags(&c, &s, &st).await;
+                                    });
                                 }
                             }
                             "Page.navigatedWithinDocument" => {
@@ -157,6 +212,12 @@ impl LiveSession {
                                         state_evt.lock().await.current_url = href.to_string();
                                     }
                                 }
+                                let c = conn_evt.clone();
+                                let s = sid_evt.clone();
+                                let st = Arc::clone(&state_evt);
+                                tokio::spawn(async move {
+                                    refresh_history_flags(&c, &s, &st).await;
+                                });
                             }
                             "Page.screencastFrame" => {
                                 let ack_id = evt
@@ -184,6 +245,8 @@ impl LiveSession {
                                             css_width: st.width,
                                             css_height: st.height,
                                             current_url: st.current_url.clone(),
+                                            can_go_back: st.can_go_back,
+                                            can_go_forward: st.can_go_forward,
                                         });
                                     }
                                 }
@@ -287,25 +350,32 @@ impl LiveSession {
             .await?;
         let idx = hist.get("currentIndex").and_then(Value::as_i64).unwrap_or(0);
         if idx > 0 {
-            if let Some(entry_id) = hist
+            if let Some(entry) = hist
                 .get("entries")
                 .and_then(Value::as_array)
                 .and_then(|arr| arr.get((idx - 1) as usize))
-                .and_then(|e| e.get("id"))
-                .and_then(Value::as_i64)
             {
-                let _ = self
-                    .conn
-                    .send(
-                        Some(&self.session_id),
-                        "Page.navigateToHistoryEntry",
-                        json!({ "entryId": entry_id }),
-                        Duration::from_secs(5),
-                        None,
-                    )
-                    .await;
+                let is_blank = entry
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .is_some_and(|u| u == "about:blank");
+                if !is_blank {
+                    if let Some(entry_id) = entry.get("id").and_then(Value::as_i64) {
+                        let _ = self
+                            .conn
+                            .send(
+                                Some(&self.session_id),
+                                "Page.navigateToHistoryEntry",
+                                json!({ "entryId": entry_id }),
+                                Duration::from_secs(5),
+                                None,
+                            )
+                            .await;
+                    }
+                }
             }
         }
+        refresh_history_flags(&self.conn, &self.session_id, &self.state).await;
         Ok(())
     }
 
@@ -323,21 +393,28 @@ impl LiveSession {
         let idx = hist.get("currentIndex").and_then(Value::as_i64).unwrap_or(0);
         if let Some(entries) = hist.get("entries").and_then(Value::as_array) {
             if (idx + 1) < entries.len() as i64 {
-                if let Some(entry_id) = entries[(idx + 1) as usize].get("id").and_then(Value::as_i64)
-                {
-                    let _ = self
-                        .conn
-                        .send(
-                            Some(&self.session_id),
-                            "Page.navigateToHistoryEntry",
-                            json!({ "entryId": entry_id }),
-                            Duration::from_secs(5),
-                            None,
-                        )
-                        .await;
+                let entry = &entries[(idx + 1) as usize];
+                let is_blank = entry
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .is_some_and(|u| u == "about:blank");
+                if !is_blank {
+                    if let Some(entry_id) = entry.get("id").and_then(Value::as_i64) {
+                        let _ = self
+                            .conn
+                            .send(
+                                Some(&self.session_id),
+                                "Page.navigateToHistoryEntry",
+                                json!({ "entryId": entry_id }),
+                                Duration::from_secs(5),
+                                None,
+                            )
+                            .await;
+                    }
                 }
             }
         }
+        refresh_history_flags(&self.conn, &self.session_id, &self.state).await;
         Ok(())
     }
 

@@ -47,23 +47,40 @@ struct ContentView: View {
             .allowsHitTesting(!vm.showCapturesOverlay)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    SafariAddressField(
-                        text: $vm.urlText,
-                        isEditing: $vm.isEditingAddress,
-                        placeholder: "Digite um site ou localhost:3000",
-                        focusTrigger: vm.focusUrlTrigger,
-                        canReload: !vm.urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                        onSubmit: {
-                            vm.loadUrlInPreview()
-                        },
-                        onReload: {
-                            if vm.isLiveActive {
-                                vm.reloadPreview()
-                            } else {
-                                vm.loadUrlInPreview()
-                            }
+                    HStack(spacing: 8) {
+                        HStack(spacing: 2) {
+                            AddressNavButton(
+                                systemName: "chevron.left",
+                                tooltip: "Voltar (⌘[)",
+                                isEnabled: vm.isLiveActive && vm.canGoBack,
+                                action: { vm.goBack() }
+                            )
+                            AddressNavButton(
+                                systemName: "chevron.right",
+                                tooltip: "Avançar (⌘])",
+                                isEnabled: vm.isLiveActive && vm.canGoForward,
+                                action: { vm.goForward() }
+                            )
                         }
-                    )
+
+                        SafariAddressField(
+                            text: $vm.urlText,
+                            isEditing: $vm.isEditingAddress,
+                            placeholder: "Digite um site ou localhost:3000",
+                            focusTrigger: vm.focusUrlTrigger,
+                            canReload: !vm.urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                            onSubmit: {
+                                vm.loadUrlInPreview()
+                            },
+                            onReload: {
+                                if vm.isLiveActive {
+                                    vm.reloadPreview()
+                                } else {
+                                    vm.loadUrlInPreview()
+                                }
+                            }
+                        )
+                    }
                     .opacity(vm.showCapturesOverlay ? 0 : 1)
                     .allowsHitTesting(!vm.showCapturesOverlay)
                 }
@@ -142,6 +159,39 @@ struct ContentView: View {
             RouteCrawlSheet(vm: vm)
         }
         .tint(.uishotBrand)
+    }
+}
+
+private struct AddressNavButton: View {
+    let systemName: String
+    let tooltip: String
+    let isEnabled: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(
+                    isEnabled
+                        ? (isHovered ? Color.primary : Color.secondary)
+                        : Color.secondary.opacity(0.32)
+                )
+                .frame(width: 26, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isEnabled && isHovered ? Color.primary.opacity(0.08) : Color.clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .help(tooltip)
     }
 }
 
@@ -229,7 +279,7 @@ private struct SafariAddressField: View {
             .padding(.leading, 12)
             .padding(.trailing, 8)
         }
-        .frame(minWidth: 320, idealWidth: 460, maxWidth: 560, minHeight: 28, maxHeight: 28)
+        .frame(minWidth: 260, idealWidth: 440, maxWidth: 540, minHeight: 28, maxHeight: 28)
         .background(
             Capsule(style: .continuous)
                 .fill(isEditing ? Color.primary.opacity(0.06) : Color.clear)
