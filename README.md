@@ -16,6 +16,7 @@ O uishot é um app leve para macOS (e CLI) feito para quem precisa apresentar, r
 - **Sessão segura:** todas as capturas da mesma sessão ficam guardadas enquanto você navega por outras páginas. Ao fechar o app, ele pergunta se você quer salvar em uma pasta ou sair sem salvar.
 - **Sem pedir acesso a outros apps:** na primeira abertura, o uishot baixa silenciosamente o próprio motor de captura em segundo plano, apenas uma vez, para funcionar sem incomodar você com pedidos de permissão do macOS.
 - **Atualização automática em um clique:** quando sair uma nova versão, um botão aparece direto na barra superior para baixar, verificar a integridade, instalar e reiniciar o app já atualizado.
+- **Captura de Menus em Lote (opcional):** acessível pelo menu `Captura`, mapeia automaticamente as rotas internas de sites e aplicativos SPA para você selecionar e capturar várias telas em sequência.
 
 ## Como instalar no macOS (Apple Silicon, macOS 14+)
 
@@ -54,6 +55,7 @@ open ~/Downloads/uishot.app
 | Capturar agora | `⌘R` |
 | Cancelar captura | `⌘.` |
 | Alternar página inteira | `⌘⇧F` |
+| Captura de menus em lote | `⌘⇧M` |
 | Abrir ou fechar galeria | `⌘G` |
 | Salvar todas em uma pasta | `⌘S` |
 | Exportar todas como ZIP | `⌘⇧S` |
@@ -73,6 +75,9 @@ uishot install-browser
 
 # Ver todos os tamanhos prontos
 uishot presets
+
+# Mapear rotas internas de um site ou aplicativo SPA
+uishot map https://exemplo.com --depth 2 --max-routes 20
 
 # Capturar uma página em vários tamanhos e temas, já gerando um ZIP
 uishot capture https://exemplo.com \
@@ -155,9 +160,9 @@ Os testes ponta a ponta em `crates/uishot-cli/tests/e2e_capture.rs` iniciam um s
 
 ### Métricas medidas (macOS arm64)
 
-| Métrica | Electron + Next.js (anterior) | Rust + SwiftUI nativo (v0.2.1) |
+| Métrica | Electron + Next.js (anterior) | Rust + SwiftUI nativo (v0.2.2) |
 |---|---|---|
-| Bundle `uishot.app` | 872 MB (DMG 305 MB) | **11 MB** (link estático `libuishot_ffi.a` com TLS e downloader) |
+| Bundle `uishot.app` | 872 MB (DMG 305 MB) | **12 MB** (link estático `libuishot_ffi.a` com TLS e downloader) |
 | Binário CLI `uishot` (release) | não havia | **7.9 MB** (standalone com TLS e downloader) |
 | Lote 18 prints 2x full-page (9 presets x 2 temas, thumbnails WebP e ZIP) | sequencial | **5.93 s** (`rust-cdp 4x`) |
 
