@@ -1,11 +1,11 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/ps-core",
-    "crates/ps-imaging",
-    "crates/ps-cdp",
-    "crates/ps-ffi",
-    "crates/ps-cli",
+    "crates/uishot-core",
+    "crates/uishot-imaging",
+    "crates/uishot-cdp",
+    "crates/uishot-ffi",
+    "crates/uishot-cli",
 ]
 
 [workspace.package]
@@ -15,9 +15,9 @@ authors = ["Yan Vancelis <yanvancelis@gmail.com>"]
 license = "MIT"
 
 [workspace.dependencies]
-ps-core = { path = "crates/ps-core" }
-ps-imaging = { path = "crates/ps-imaging" }
-ps-cdp = { path = "crates/ps-cdp" }
+uishot-core = { path = "crates/uishot-core" }
+uishot-imaging = { path = "crates/uishot-imaging" }
+uishot-cdp = { path = "crates/uishot-cdp" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -1265,78 +1265,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ps-cdp"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "futures-util",
- "ps-core",
- "ps-imaging",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror 2.0.27",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "uuid",
- "zip",
-]
-
-[[package]]
-name = "ps-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "ps-cdp",
- "ps-core",
- "ps-imaging",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
-name = "ps-core"
-version = "0.1.0"
-dependencies = [
- "percent-encoding",
- "serde",
- "thiserror 2.0.27",
- "url",
-]
-
-[[package]]
-name = "ps-ffi"
-version = "0.1.0"
-dependencies = [
- "ps-cdp",
- "ps-core",
- "ps-imaging",
- "thiserror 2.0.27",
- "tokio",
- "tokio-util",
- "uniffi",
- "uuid",
-]
-
-[[package]]
-name = "ps-imaging"
-version = "0.1.0"
-dependencies = [
- "fast_image_resize",
- "image",
- "oxipng",
- "png",
- "ps-core",
- "thiserror 2.0.27",
- "zip",
-]
-
-[[package]]
 name = "pxfm"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2163,6 +2091,78 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "uishot-cdp"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "uishot-core",
+ "uishot-imaging",
+ "uuid",
+ "zip",
+]
+
+[[package]]
+name = "uishot-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "uishot-cdp",
+ "uishot-core",
+ "uishot-imaging",
+ "uuid",
+]
+
+[[package]]
+name = "uishot-core"
+version = "0.1.0"
+dependencies = [
+ "percent-encoding",
+ "serde",
+ "thiserror 2.0.27",
+ "url",
+]
+
+[[package]]
+name = "uishot-ffi"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.27",
+ "tokio",
+ "tokio-util",
+ "uishot-cdp",
+ "uishot-core",
+ "uishot-imaging",
+ "uniffi",
+ "uuid",
+]
+
+[[package]]
+name = "uishot-imaging"
+version = "0.1.0"
+dependencies = [
+ "fast_image_resize",
+ "image",
+ "oxipng",
+ "png",
+ "thiserror 2.0.27",
+ "uishot-core",
+ "zip",
+]
 
 [[package]]
 name = "unicase"

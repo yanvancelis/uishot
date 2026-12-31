@@ -7,10 +7,10 @@ export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 
 bash "$ROOT_DIR/scripts/gen-swift-bindings.sh"
 
-echo "▸ Compilando Print Studio (SwiftPM release)…"
+echo "▸ Compilando uishot (SwiftPM release)…"
 swift build --package-path "$ROOT_DIR/apps/macos" -c release
 
-APP_DIR="$ROOT_DIR/dist/Print Studio.app"
+APP_DIR="$ROOT_DIR/dist/uishot.app"
 CONTENTS="$APP_DIR/Contents"
 MACOS="$CONTENTS/MacOS"
 RESOURCES="$CONTENTS/Resources"
@@ -18,8 +18,8 @@ RESOURCES="$CONTENTS/Resources"
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS" "$RESOURCES"
 
-cp "$ROOT_DIR/apps/macos/.build/release/PrintStudio" "$MACOS/PrintStudio"
-chmod +x "$MACOS/PrintStudio"
+cp "$ROOT_DIR/apps/macos/.build/release/uishot" "$MACOS/uishot"
+chmod +x "$MACOS/uishot"
 
 if [ -f "$ROOT_DIR/apps/macos/Resources/AppIcon.icns" ]; then
   cp "$ROOT_DIR/apps/macos/Resources/AppIcon.icns" "$RESOURCES/AppIcon.icns"
@@ -33,17 +33,17 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
   <key>CFBundleDevelopmentRegion</key>
   <string>pt-BR</string>
   <key>CFBundleDisplayName</key>
-  <string>Print Studio</string>
+  <string>uishot</string>
   <key>CFBundleExecutable</key>
-  <string>PrintStudio</string>
+  <string>uishot</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>com.yanvancelis.print-studio</string>
+  <string>com.yanvancelis.uishot</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Print Studio</string>
+  <string>uishot</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

@@ -6,8 +6,8 @@ Cargo.lock.bak
 # Swift / macOS
 apps/macos/.build/
 apps/macos/.swiftpm/
-apps/macos/Sources/PrintStudioFFI/
-apps/macos/Sources/CPrintStudioFFI/
+apps/macos/Sources/UishotFFI/
+apps/macos/Sources/CUishotFFI/
 apps/macos/Frameworks/
 *.xcuserstate
 *.xcuserdata

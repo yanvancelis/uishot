@@ -2,26 +2,26 @@
 import PackageDescription
 
 let package = Package(
-    name: "PrintStudio",
+    name: "uishot",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "PrintStudio", targets: ["PrintStudioApp"])
+        .executable(name: "uishot", targets: ["UishotApp"])
     ],
     targets: [
         .target(
-            name: "CPrintStudioFFI",
-            path: "Sources/CPrintStudioFFI",
+            name: "CUishotFFI",
+            path: "Sources/CUishotFFI",
             publicHeadersPath: "."
         ),
         .target(
-            name: "PrintStudioFFI",
-            dependencies: ["CPrintStudioFFI"],
-            path: "Sources/PrintStudioFFI",
+            name: "UishotFFI",
+            dependencies: ["CUishotFFI"],
+            path: "Sources/UishotFFI",
             swiftSettings: [
                 .unsafeFlags(["-swift-version", "5"])
             ],
             linkerSettings: [
-                .unsafeFlags(["../../target/release/libps_ffi.a"]),
+                .unsafeFlags(["../../target/release/libuishot_ffi.a"]),
                 .linkedFramework("Security"),
                 .linkedFramework("CoreFoundation"),
                 .linkedFramework("SystemConfiguration"),
@@ -31,9 +31,9 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "PrintStudioApp",
-            dependencies: ["PrintStudioFFI"],
-            path: "Sources/PrintStudioApp",
+            name: "UishotApp",
+            dependencies: ["UishotFFI"],
+            path: "Sources/UishotApp",
             swiftSettings: [
                 .unsafeFlags(["-swift-version", "5"])
             ]

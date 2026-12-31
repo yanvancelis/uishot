@@ -1,0 +1,15 @@
+[package]
+name = "uishot-imaging"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+uishot-core.workspace = true
+image.workspace = true
+png.workspace = true
+fast_image_resize.workspace = true
+oxipng.workspace = true
+zip.workspace = true
+thiserror.workspace = true

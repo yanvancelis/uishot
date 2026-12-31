@@ -1,0 +1,23 @@
+[package]
+name = "uishot-cli"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "uishot"
+path = "src/main.rs"
+
+[dependencies]
+uishot-core.workspace = true
+uishot-cdp.workspace = true
+uishot-imaging.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true
