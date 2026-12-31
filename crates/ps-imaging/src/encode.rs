@@ -1,13 +1,14 @@
 use std::io::Cursor;
 
 use fast_image_resize as fr;
-use image::ImageFormat;
+use image::{ImageFormat, ImageReader, Limits};
 use ps_core::OutputFormat;
 
-use crate::png::optimize_png;
+use crate::png::{decode_png_top_rgba, optimize_png, read_png_dimensions};
 use crate::ImagingError;
 
 const MAX_WEBP_DIMENSION: u32 = 16_383;
+const MAX_DECODE_ALLOC_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB para casos válidos dentro do limite WebP
 
 /// Converte o PNG bruto do CDP para o formato final solicitado.
 pub fn encode_output(
@@ -26,7 +27,18 @@ pub fn encode_output(
             Ok((png_bytes.to_vec(), format.mime()))
         }
         OutputFormat::Webp => {
-            let img = image::load_from_memory_with_format(png_bytes, ImageFormat::Png)?;
+            if let Some((w, h)) = read_png_dimensions(png_bytes) {
+                if w > MAX_WEBP_DIMENSION || h > MAX_WEBP_DIMENSION {
+                    return Err(ImagingError::Resize(
+                        "WebP suporta no máximo 16383px por lado; use formato PNG para páginas muito longas".into(),
+                    ));
+                }
+            }
+            let mut reader = ImageReader::with_format(Cursor::new(png_bytes), ImageFormat::Png);
+            let mut limits = Limits::default();
+            limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
+            reader.limits(limits);
+            let img = reader.decode()?;
             if img.width() > MAX_WEBP_DIMENSION || img.height() > MAX_WEBP_DIMENSION {
                 return Err(ImagingError::Resize(
                     "WebP suporta no máximo 16383px por lado; use formato PNG para páginas muito longas".into(),
@@ -40,16 +52,14 @@ pub fn encode_output(
 }
 
 /// Gera uma thumbnail leve (WebP lossless) redimensionada via SIMD (`fast_image_resize`).
-/// Para páginas ultra-altas (`src_h > src_w * 2`), recorta o topo antes de redimensionar
-/// para manter legibilidade e respeitar o limite de 16383px do formato WebP.
+/// Decodifica em streaming apenas o topo da imagem (`src_h <= src_w * 2`), evitando
+/// estourar o limite de 512 MiB da crate `image` em páginas ultra-altas 2×/3×.
 pub fn generate_thumbnail_webp(png_bytes: &[u8], max_width: u32) -> Result<Vec<u8>, ImagingError> {
-    let mut img = image::load_from_memory_with_format(png_bytes, ImageFormat::Png)?.to_rgba8();
-    let (src_w, orig_h) = img.dimensions();
-    let max_crop_h = src_w.saturating_mul(2).max(1);
-    if orig_h > max_crop_h {
-        img = image::imageops::crop_imm(&img, 0, 0, src_w, max_crop_h).to_image();
-    }
-    let (src_w, src_h) = img.dimensions();
+    let max_crop_h = read_png_dimensions(png_bytes)
+        .map(|(w, _)| w.max(1).saturating_mul(2))
+        .unwrap_or(2_880);
+
+    let (src_w, src_h, raw_rgba) = decode_png_top_rgba(png_bytes, max_crop_h)?;
 
     let (dst_w, dst_h) = if src_w <= max_width || max_width == 0 {
         (src_w.max(1), src_h.max(1))
@@ -59,7 +69,7 @@ pub fn generate_thumbnail_webp(png_bytes: &[u8], max_width: u32) -> Result<Vec<u
     };
     let (dst_w, dst_h) = (dst_w.min(MAX_WEBP_DIMENSION), dst_h.min(MAX_WEBP_DIMENSION));
 
-    let src_image = fr::images::Image::from_vec_u8(src_w, src_h, img.into_raw(), fr::PixelType::U8x4)
+    let src_image = fr::images::Image::from_vec_u8(src_w, src_h, raw_rgba, fr::PixelType::U8x4)
         .map_err(|e| ImagingError::Resize(e.to_string()))?;
 
     let mut dst_image = fr::images::Image::new(dst_w, dst_h, fr::PixelType::U8x4);

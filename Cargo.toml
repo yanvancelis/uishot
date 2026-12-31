@@ -31,6 +31,7 @@ base64 = "0.22"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg"] }
+png = "0.18"
 fast_image_resize = { version = "5", features = ["image"] }
 oxipng = { version = "9", default-features = false, features = ["parallel", "zopfli"] }
 zip = { version = "2", default-features = false }

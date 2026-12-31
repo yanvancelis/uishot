@@ -87,3 +87,38 @@ fn ultra_tall_thumbnail_crops_top_within_webp_limit() {
     assert!(decoded.width() <= 640);
     assert!(decoded.height() <= 1280);
 }
+
+fn streaming_solid_png(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
+    use std::io::Write;
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        let mut writer = encoder.write_header().unwrap();
+        let mut stream = writer.stream_writer().unwrap();
+        let mut row = vec![0u8; width as usize * 4];
+        for px in row.as_chunks_mut::<4>().0 {
+            px.copy_from_slice(&rgba);
+        }
+        for _ in 0..height {
+            stream.write_all(&row).unwrap();
+        }
+        stream.finish().unwrap();
+    }
+    out
+}
+
+#[test]
+fn giant_image_over_512mib_stitches_and_thumbnails_without_memory_limit() {
+    // 4320 × 34000 RGBA = ~587 MiB descomprimido (acima do limite padrão de 512 MiB da crate image).
+    let t1 = streaming_solid_png(4320, 17_000, [12, 12, 16, 255]);
+    let t2 = streaming_solid_png(4320, 17_000, [24, 24, 30, 255]);
+    let stitched = stitch_vertical_pngs(&[t1, t2]).unwrap();
+    assert_eq!(read_png_dimensions(&stitched), Some((4320, 34_000)));
+
+    let thumb = generate_thumbnail_webp(&stitched, 640).unwrap();
+    let decoded = image::load_from_memory_with_format(&thumb, ImageFormat::WebP).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (640, 1280));
+}

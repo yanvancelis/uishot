@@ -1168,6 +1168,7 @@ dependencies = [
  "fast_image_resize",
  "image",
  "oxipng",
+ "png",
  "ps-core",
  "thiserror 2.0.27",
  "zip",

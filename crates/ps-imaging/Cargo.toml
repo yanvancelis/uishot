@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 ps-core.workspace = true
 image.workspace = true
+png.workspace = true
 fast_image_resize.workspace = true
 oxipng.workspace = true
 zip.workspace = true

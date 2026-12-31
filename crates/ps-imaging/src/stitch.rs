@@ -1,10 +1,12 @@
-use std::io::Cursor;
+use std::io::{Cursor, Write};
 
-use image::{GenericImage, ImageFormat, RgbaImage};
+use png::{BitDepth, ColorType, Compression, Decoder, Encoder, Transformations};
 
+use crate::png::{decode_png_row_to_rgba, read_png_dimensions};
 use crate::ImagingError;
 
-/// Concatena tiles PNG verticalmente em um único PNG (fallback para páginas > 16384px).
+/// Concatena tiles PNG verticalmente em streaming linha-a-linha,
+/// evitando alocar todos os pixels RGBA na RAM em páginas gigantes (> 512 MiB).
 pub fn stitch_vertical_pngs(tiles: &[Vec<u8>]) -> Result<Vec<u8>, ImagingError> {
     if tiles.is_empty() {
         return Err(ImagingError::EmptyTiles);
@@ -13,25 +15,47 @@ pub fn stitch_vertical_pngs(tiles: &[Vec<u8>]) -> Result<Vec<u8>, ImagingError> 
         return Ok(tiles[0].clone());
     }
 
-    let mut decoded = Vec::with_capacity(tiles.len());
     let mut max_w = 0u32;
     let mut total_h = 0u32;
-
     for raw in tiles {
-        let img = image::load_from_memory_with_format(raw, ImageFormat::Png)?.to_rgba8();
-        max_w = max_w.max(img.width());
-        total_h = total_h.saturating_add(img.height());
-        decoded.push(img);
+        let (w, h) = read_png_dimensions(raw).ok_or(ImagingError::InvalidPngHeader)?;
+        max_w = max_w.max(w);
+        total_h = total_h.saturating_add(h);
+    }
+    if max_w == 0 || total_h == 0 {
+        return Err(ImagingError::InvalidPngHeader);
     }
 
-    let mut canvas = RgbaImage::new(max_w, total_h);
-    let mut y = 0u32;
-    for tile in decoded {
-        canvas.copy_from(&tile, 0, y)?;
-        y += tile.height();
+    let mut out = Vec::new();
+    {
+        let mut encoder = Encoder::new(&mut out, max_w, total_h);
+        encoder.set_color(ColorType::Rgba);
+        encoder.set_depth(BitDepth::Eight);
+        encoder.set_compression(Compression::Fast);
+        let mut writer = encoder.write_header()?;
+        let mut stream = writer.stream_writer()?;
+
+        let row_bytes = max_w as usize * 4;
+        let mut row_rgba = vec![0u8; row_bytes];
+
+        for raw in tiles {
+            let mut decoder = Decoder::new(Cursor::new(raw));
+            decoder.set_transformations(Transformations::EXPAND | Transformations::STRIP_16);
+            let mut reader = decoder.read_info()?;
+            let color_type = reader.output_color_type().0;
+            let tile_w = reader.info().width;
+
+            while let Some(row) = reader.next_row()? {
+                if tile_w < max_w {
+                    row_rgba.fill(0);
+                }
+                decode_png_row_to_rgba(row.data(), color_type, tile_w, &mut row_rgba);
+                stream.write_all(&row_rgba)?;
+            }
+        }
+
+        stream.finish()?;
     }
 
-    let mut out = Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgba8(canvas).write_to(&mut out, ImageFormat::Png)?;
-    Ok(out.into_inner())
+    Ok(out)
 }

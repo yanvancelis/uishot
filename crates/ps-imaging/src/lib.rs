@@ -12,6 +12,10 @@ pub use stitch::stitch_vertical_pngs;
 pub enum ImagingError {
     #[error("Erro ao decodificar/codificar imagem: {0}")]
     Image(#[from] image::ImageError),
+    #[error("Erro ao decodificar PNG: {0}")]
+    PngDecode(#[from] ::png::DecodingError),
+    #[error("Erro ao codificar PNG: {0}")]
+    PngEncode(#[from] ::png::EncodingError),
     #[error("Erro ao redimensionar imagem: {0}")]
     Resize(String),
     #[error("Erro ao otimizar PNG: {0}")]
@@ -22,4 +26,6 @@ pub enum ImagingError {
     Io(#[from] std::io::Error),
     #[error("Nenhum tile informado para stitch")]
     EmptyTiles,
+    #[error("Tile PNG inválido ou sem header IHDR")]
+    InvalidPngHeader,
 }
