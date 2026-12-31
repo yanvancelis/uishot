@@ -68,7 +68,34 @@ struct ContentView: View {
                 }
 
                 ToolbarItem(placement: .primaryAction) {
-                    Group {
+                    HStack(spacing: 8) {
+                        if let update = vm.availableUpdate {
+                            Button {
+                                vm.installAvailableUpdate()
+                            } label: {
+                                Label("Atualizar v\(update.version)", systemImage: "arrow.down.circle.fill")
+                                    .padding(.horizontal, 6)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.green)
+                            .help("Atualizar uishot para v\(update.version) e reiniciar")
+                        } else if vm.isUpdatingApp {
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                if case .downloading(let progress, _) = vm.updateState, progress > 0 {
+                                    Text(String(format: "%.0f%%", progress * 100))
+                                        .font(.system(size: 11.5).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    Text("Atualizando…")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                        }
+
                         if vm.isBusy {
                             Button {
                                 vm.cancelCapture()

@@ -15,6 +15,7 @@ O uishot é um app leve para macOS (e CLI) feito para quem precisa apresentar, r
 - **Arrastar e soltar direto onde você trabalha:** puxe as imagens da galeria direto para o Figma, Slack, Notion ou Finder.
 - **Sessão segura:** todas as capturas da mesma sessão ficam guardadas enquanto você navega por outras páginas. Ao fechar o app, ele pergunta se você quer salvar em uma pasta ou sair sem salvar.
 - **Sem pedir acesso a outros apps:** na primeira abertura, o uishot baixa silenciosamente o próprio motor de captura em segundo plano, apenas uma vez, para funcionar sem incomodar você com pedidos de permissão do macOS.
+- **Atualização automática em um clique:** quando sair uma nova versão, um botão aparece direto na barra superior para baixar, verificar a integridade, instalar e reiniciar o app já atualizado.
 
 ## Como instalar no macOS (Apple Silicon, macOS 14+)
 

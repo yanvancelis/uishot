@@ -137,11 +137,106 @@ struct AdvancedOptionsSheet: View {
                         }
                     }
                 }
+
+                Section("Atualizações") {
+                    LabeledContent("Versão atual") {
+                        Text("v\(vm.currentAppVersion)")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+
+                    Toggle(
+                        "Verificar atualizações automaticamente",
+                        isOn: Binding(
+                            get: { vm.autoCheckUpdates },
+                            set: { vm.setAutoCheckUpdates($0) }
+                        )
+                    )
+
+                    LabeledContent("Status") {
+                        switch vm.updateState {
+                        case .idle:
+                            Button("Verificar agora") {
+                                vm.checkForUpdates(manual: true)
+                            }
+                            .controlSize(.small)
+
+                        case .checking:
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Verificando…")
+                                    .foregroundStyle(.secondary)
+                                    .font(.system(size: 11.5))
+                            }
+
+                        case .upToDate:
+                            HStack(spacing: 8) {
+                                Text("Você está na versão mais recente")
+                                    .foregroundStyle(.secondary)
+                                    .font(.system(size: 11.5))
+                                Button("Verificar novamente") {
+                                    vm.checkForUpdates(manual: true)
+                                }
+                                .controlSize(.small)
+                            }
+
+                        case .available(let info):
+                            HStack(spacing: 8) {
+                                Text("v\(info.version) disponível")
+                                    .foregroundStyle(.green)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Button("Atualizar e reiniciar") {
+                                    vm.installAvailableUpdate()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.green)
+                                .controlSize(.small)
+                            }
+
+                        case .downloading(let progress, let detail):
+                            VStack(alignment: .trailing, spacing: 4) {
+                                if progress > 0 {
+                                    ProgressView(value: progress)
+                                        .frame(width: 210)
+                                } else {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                }
+                                Text(detail.isEmpty ? "Baixando atualização…" : "Baixando… \(detail)")
+                                    .font(.system(size: 10.5).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+
+                        case .installing:
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Instalando e reiniciando…")
+                                    .foregroundStyle(.secondary)
+                                    .font(.system(size: 11.5))
+                            }
+
+                        case .failed(let msg):
+                            VStack(alignment: .trailing, spacing: 4) {
+                                Text(msg)
+                                    .foregroundStyle(.red)
+                                    .font(.system(size: 10.5))
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.trailing)
+                                Button("Tentar novamente") {
+                                    vm.checkForUpdates(manual: true)
+                                }
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+                }
             }
             .formStyle(.grouped)
         }
         .padding(20)
-        .frame(width: 480, height: 520)
+        .frame(width: 480, height: 610)
     }
 
     private func browserDisplayName(_ browser: FfiBrowserInfo) -> String {

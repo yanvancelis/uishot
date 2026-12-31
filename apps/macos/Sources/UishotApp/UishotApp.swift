@@ -32,7 +32,14 @@ struct UishotApp: App {
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1180, height: 740)
         .commands {
-            // uishot → Ajustes / Opções Avançadas
+            // uishot → Verificar Atualizações & Opções Avançadas
+            CommandGroup(after: .appInfo) {
+                Button("Verificar Atualizações…") {
+                    vm.showAdvancedSheet = true
+                    vm.checkForUpdates(manual: true)
+                }
+            }
+
             CommandGroup(replacing: .appSettings) {
                 Button("Opções Avançadas…") {
                     vm.showAdvancedSheet = true

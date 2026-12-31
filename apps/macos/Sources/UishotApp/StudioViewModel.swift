@@ -109,6 +109,7 @@ final class StudioViewModel {
     static let primaryDeviceIds: [String] = ["mobile-app", "tablet-app", "desktop-app"]
     private static let outputDirDefaultsKey = "outputBaseDirectory"
     private static let preferredBrowserDefaultsKey = "preferredBrowserPath"
+    private static let autoCheckUpdatesDefaultsKey = "autoCheckUpdates"
 
     let engine: UishotEngine
     let presets: [FfiPreset]
@@ -124,6 +125,28 @@ final class StudioViewModel {
     var browserDownloadFraction: Double = 0
     var browserDownloadDetail: String = ""
     private var autoDownloadFailed: Bool = false
+
+    var autoCheckUpdates: Bool = true
+    var updateState: UpdateCheckState = .idle
+    private var periodicUpdateTask: Task<Void, Never>?
+
+    var currentAppVersion: String {
+        AppUpdater.currentAppVersion
+    }
+
+    var availableUpdate: AppUpdateInfo? {
+        if case .available(let info) = updateState {
+            return info
+        }
+        return nil
+    }
+
+    var isUpdatingApp: Bool {
+        switch updateState {
+        case .downloading, .installing: return true
+        default: return false
+        }
+    }
 
     var hasManagedBrowser: Bool {
         availableBrowsers.contains { $0.source == "managed" }
@@ -214,6 +237,106 @@ final class StudioViewModel {
         // para não depender nem acionar permissões sobre apps em /Applications.
         if self.selectedBrowserPath.isEmpty && !self.availableBrowsers.contains(where: { $0.source == "managed" }) {
             self.startBackgroundManagedBrowserDownload()
+        }
+
+        if UserDefaults.standard.object(forKey: Self.autoCheckUpdatesDefaultsKey) == nil {
+            self.autoCheckUpdates = true
+        } else {
+            self.autoCheckUpdates = UserDefaults.standard.bool(forKey: Self.autoCheckUpdatesDefaultsKey)
+        }
+
+        if self.autoCheckUpdates {
+            self.startPeriodicUpdateChecks()
+        }
+    }
+
+    func setAutoCheckUpdates(_ enabled: Bool) {
+        autoCheckUpdates = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.autoCheckUpdatesDefaultsKey)
+        if enabled {
+            startPeriodicUpdateChecks()
+        } else {
+            periodicUpdateTask?.cancel()
+            periodicUpdateTask = nil
+        }
+    }
+
+    private func startPeriodicUpdateChecks() {
+        periodicUpdateTask?.cancel()
+        periodicUpdateTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            while !Task.isCancelled {
+                guard let self, self.autoCheckUpdates else { return }
+                await self.checkForUpdatesAsync(manual: false)
+                try? await Task.sleep(for: .seconds(6 * 3600))
+            }
+        }
+    }
+
+    func checkForUpdates(manual: Bool) {
+        Task { @MainActor [weak self] in
+            await self?.checkForUpdatesAsync(manual: manual)
+        }
+    }
+
+    private func checkForUpdatesAsync(manual: Bool) async {
+        switch updateState {
+        case .checking, .downloading, .installing:
+            return
+        default:
+            break
+        }
+
+        updateState = .checking
+        do {
+            if let info = try await AppUpdater.checkForUpdates() {
+                updateState = .available(info)
+            } else {
+                updateState = manual ? .upToDate : .idle
+            }
+        } catch {
+            if manual {
+                updateState = .failed(error.localizedDescription)
+            } else {
+                updateState = .idle
+            }
+        }
+    }
+
+    func installAvailableUpdate() {
+        guard case .available(let info) = updateState else { return }
+        updateState = .downloading(progress: 0, detail: "Iniciando download…")
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let prepared = try await AppUpdater.downloadVerifyAndPrepare(info) { [weak self] frac, detail in
+                    Task { @MainActor [weak self] in
+                        self?.updateState = .downloading(progress: frac, detail: detail)
+                    }
+                }
+
+                if self.hasUnsavedShots && !self.shots.isEmpty {
+                    let proceed = self.confirmCloseAndSaveIfNeeded(for: NSApp.keyWindow)
+                    if !proceed {
+                        try? FileManager.default.removeItem(at: prepared.stagingDir)
+                        self.updateState = .available(info)
+                        return
+                    }
+                }
+
+                self.updateState = .installing
+                try AppUpdater.launchReplaceAndRestart(
+                    newAppURL: prepared.newAppURL,
+                    stagingDir: prepared.stagingDir
+                )
+                self.cleanupSessionFiles()
+                self.alreadyConfirmedClose = true
+                NSApp.terminate(nil)
+            } catch {
+                self.updateState = .failed(error.localizedDescription)
+                self.errorMessage = error.localizedDescription
+            }
         }
     }
 
