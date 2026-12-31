@@ -88,7 +88,7 @@ struct AdvancedOptionsSheet: View {
                                         set: { vm.selectBrowser(path: $0.isEmpty ? nil : $0) }
                                     )
                                 ) {
-                                    Text("Automático").tag("")
+                                    Text(vm.hasManagedBrowser ? "Automático (Chromium integrado)" : "Automático").tag("")
                                     ForEach(vm.availableBrowsers, id: \.path) { browser in
                                         Text(browserDisplayName(browser)).tag(browser.path)
                                     }
@@ -129,7 +129,7 @@ struct AdvancedOptionsSheet: View {
                                     .frame(width: 230)
                                 }
                             } else {
-                                Button("Baixar Chromium integrado…") {
+                                Button(vm.hasManagedBrowser ? "Atualizar Chromium integrado…" : "Baixar Chromium integrado…") {
                                     vm.installManagedBrowser()
                                 }
                                 .controlSize(.small)

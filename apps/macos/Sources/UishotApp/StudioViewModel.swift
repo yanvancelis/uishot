@@ -117,9 +117,21 @@ final class StudioViewModel {
     var availableBrowsers: [FfiBrowserInfo] = []
     var selectedBrowserPath: String = ""
     var isDownloadingBrowser: Bool = false
+    var isSilentBrowserDownload: Bool = false
+    var pendingPreviewAfterDownload: Bool = false
+    var pendingCaptureAfterDownload: Bool = false
     var browserDownloadPhase: String = ""
     var browserDownloadFraction: Double = 0
     var browserDownloadDetail: String = ""
+    private var autoDownloadFailed: Bool = false
+
+    var hasManagedBrowser: Bool {
+        availableBrowsers.contains { $0.source == "managed" }
+    }
+
+    var isWaitingForManagedBrowser: Bool {
+        isDownloadingBrowser && (pendingPreviewAfterDownload || pendingCaptureAfterDownload)
+    }
 
     var urlText: String = ""
     var selectedPresetIds: Set<String> = ["mobile-app", "tablet-app", "desktop-app"]
@@ -197,6 +209,17 @@ final class StudioViewModel {
             self.outputBaseDirectory = FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Pictures/Capturas", isDirectory: true)
         }
+
+        // Em modo Automático, baixa o Chromium integrado silenciosamente na 1ª abertura
+        // para não depender nem acionar permissões sobre apps em /Applications.
+        if self.selectedBrowserPath.isEmpty && !self.availableBrowsers.contains(where: { $0.source == "managed" }) {
+            self.startBackgroundManagedBrowserDownload()
+        }
+    }
+
+    func startBackgroundManagedBrowserDownload() {
+        guard !isDownloadingBrowser, !hasManagedBrowser else { return }
+        installManagedBrowser(silent: true)
     }
 
     func refreshBrowsers() {
@@ -208,10 +231,17 @@ final class StudioViewModel {
 
     func selectBrowser(path: String?) {
         let trimmed = path?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if isLiveActive {
+            closeLiveSession()
+        }
         if trimmed.isEmpty {
             selectedBrowserPath = ""
             UserDefaults.standard.removeObject(forKey: Self.preferredBrowserDefaultsKey)
             engine.setPreferredBrowser(path: nil)
+            if !hasManagedBrowser {
+                autoDownloadFailed = false
+                startBackgroundManagedBrowserDownload()
+            }
         } else {
             selectedBrowserPath = trimmed
             UserDefaults.standard.set(trimmed, forKey: Self.preferredBrowserDefaultsKey)
@@ -219,9 +249,13 @@ final class StudioViewModel {
         }
     }
 
-    func installManagedBrowser() {
+    func installManagedBrowser(silent: Bool = false) {
         guard !isDownloadingBrowser else { return }
-        errorMessage = nil
+        if !silent {
+            errorMessage = nil
+        }
+        autoDownloadFailed = false
+        isSilentBrowserDownload = silent
         isDownloadingBrowser = true
         browserDownloadPhase = "Preparando download…"
         browserDownloadFraction = 0
@@ -260,22 +294,50 @@ final class StudioViewModel {
     }
 
     private func finishBrowserDownload(info: FfiBrowserInfo?, error: String?) {
+        let wasSilent = isSilentBrowserDownload
+        let runPreview = pendingPreviewAfterDownload
+        let runCapture = pendingCaptureAfterDownload
+
         isDownloadingBrowser = false
+        isSilentBrowserDownload = false
+        pendingPreviewAfterDownload = false
+        pendingCaptureAfterDownload = false
+
         if let error {
+            autoDownloadFailed = true
             browserDownloadPhase = ""
             browserDownloadDetail = ""
             browserDownloadFraction = 0
-            errorMessage = error
+            if !wasSilent || availableBrowsers.isEmpty {
+                errorMessage = error
+            } else {
+                if runPreview {
+                    loadUrlInPreview()
+                }
+                if runCapture {
+                    startCapture()
+                }
+            }
             return
         }
+
         refreshBrowsers()
         if let info {
-            selectBrowser(path: info.path)
+            if !wasSilent {
+                selectBrowser(path: info.path)
+            }
             statusText = "\(info.name) pronto"
         }
         browserDownloadPhase = ""
         browserDownloadDetail = ""
         browserDownloadFraction = 1
+
+        if runPreview {
+            loadUrlInPreview()
+        }
+        if runCapture {
+            startCapture()
+        }
     }
 
     var sessionSubtitle: String {
@@ -516,6 +578,14 @@ final class StudioViewModel {
             }
         }
 
+        if selectedBrowserPath.isEmpty && !hasManagedBrowser && !autoDownloadFailed {
+            pendingPreviewAfterDownload = true
+            if !isDownloadingBrowser {
+                installManagedBrowser(silent: true)
+            }
+            return
+        }
+
         let openWidth: UInt32
         let openHeight: UInt32
         let openMobile: Bool
@@ -627,6 +697,13 @@ final class StudioViewModel {
 
     func startCapture() {
         guard !isBusy, canCapture else { return }
+        if selectedBrowserPath.isEmpty && !hasManagedBrowser && !autoDownloadFailed {
+            pendingCaptureAfterDownload = true
+            if !isDownloadingBrowser {
+                installManagedBrowser(silent: true)
+            }
+            return
+        }
         let rawUrl = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
         errorMessage = nil
         savedAllFeedback = false

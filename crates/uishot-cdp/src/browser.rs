@@ -389,7 +389,14 @@ pub fn probe_browser_version(binary: &BrowserBinary) -> Option<String> {
         return None;
     }
 
-    #[cfg(not(target_os = "windows"))]
+    // No macOS, lê Contents/Info.plist diretamente sem executar o app em /Applications
+    // (evita disparar prompts TCC de Gerenciamento de Apps no startup).
+    #[cfg(target_os = "macos")]
+    {
+        probe_macos_bundle_version(&binary.path)
+    }
+
+    #[cfg(target_os = "linux")]
     {
         let out = std::process::Command::new(&binary.path)
             .arg("--version")
@@ -401,6 +408,59 @@ pub fn probe_browser_version(binary: &BrowserBinary) -> Option<String> {
         let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if text.is_empty() { None } else { Some(text) }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn extract_xml_plist_string(xml: &str, key: &str) -> Option<String> {
+    let needle = format!("<key>{key}</key>");
+    let after_key = xml.find(&needle)?.checked_add(needle.len())?;
+    let rest = &xml[after_key..];
+    let open_tag = "<string>";
+    let close_tag = "</string>";
+    let start = rest.find(open_tag)? + open_tag.len();
+    let end = rest[start..].find(close_tag)?;
+    let value = rest[start..start + end].trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn read_plist_key_with_plutil(plist_path: &Path, key: &str) -> Option<String> {
+    let out = std::process::Command::new("/usr/bin/plutil")
+        .args(["-extract", key, "raw"])
+        .arg(plist_path)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if text.is_empty() { None } else { Some(text) }
+}
+
+#[cfg(target_os = "macos")]
+fn probe_macos_bundle_version(binary_path: &Path) -> Option<String> {
+    let plist_path = binary_path
+        .ancestors()
+        .find(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("app"))
+        })?
+        .join("Contents/Info.plist");
+
+    let bytes = fs::read(&plist_path).ok()?;
+    if bytes.starts_with(b"bplist") {
+        return read_plist_key_with_plutil(&plist_path, "CFBundleShortVersionString")
+            .or_else(|| read_plist_key_with_plutil(&plist_path, "CFBundleVersion"));
+    }
+
+    let xml = String::from_utf8_lossy(&bytes);
+    extract_xml_plist_string(&xml, "CFBundleShortVersionString")
+        .or_else(|| extract_xml_plist_string(&xml, "CFBundleVersion"))
 }
 
 pub struct BrowserProcess {

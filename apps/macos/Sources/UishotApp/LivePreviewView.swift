@@ -45,6 +45,33 @@ struct LivePreviewView: View {
                             .font(.system(size: 13))
                             .foregroundStyle(.secondary)
                     }
+                } else if vm.isWaitingForManagedBrowser {
+                    VStack(spacing: 12) {
+                        if vm.browserDownloadFraction > 0 {
+                            ProgressView(value: vm.browserDownloadFraction)
+                                .frame(width: 280)
+                        } else {
+                            ProgressView()
+                                .controlSize(.regular)
+                        }
+
+                        Text("Preparando motor próprio de captura…")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.primary)
+
+                        Text(vm.browserDownloadDetail.isEmpty
+                             ? vm.browserDownloadPhase
+                             : "\(vm.browserDownloadPhase) \(vm.browserDownloadDetail)")
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(.secondary)
+
+                        Text("Download único — o uishot não precisa acessar outros apps.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary.opacity(0.8))
+                            .padding(.top, 2)
+                    }
+                    .multilineTextAlignment(.center)
+                    .padding(32)
                 } else if vm.availableBrowsers.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "globe.badge.chevron.backward")
@@ -113,6 +140,30 @@ struct LivePreviewView: View {
                                 )
                         }
                         .font(.system(size: 13))
+
+                        if vm.isDownloadingBrowser {
+                            HStack(spacing: 8) {
+                                if vm.browserDownloadFraction > 0 {
+                                    ProgressView(value: vm.browserDownloadFraction)
+                                        .frame(width: 96)
+                                } else {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                }
+                                Text(vm.browserDownloadFraction > 0
+                                     ? String(format: "Preparando motor integrado… %.0f%%", vm.browserDownloadFraction * 100)
+                                     : "Preparando motor integrado…")
+                                    .font(.system(size: 11.5).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(Color.primary.opacity(0.06))
+                            )
+                            .padding(.top, 18)
+                        }
                     }
                     .multilineTextAlignment(.center)
                     .padding(32)
