@@ -161,6 +161,7 @@ fn build_jobs_allows_custom_only() {
             label: "Personalizado".into(),
             target_width: 1920,
             target_height: 1080,
+            preserve_css_viewport: false,
         }],
         themes: vec![PrintTheme::Light],
         full_page: false,
@@ -173,4 +174,31 @@ fn build_jobs_allows_custom_only() {
     assert_eq!((jobs[0].preset.width, jobs[0].preset.height), (1280, 720));
     assert!((jobs[0].device_scale_factor - 1.5).abs() < 1e-6);
     assert_eq!(jobs[0].exact_pixel_size, Some((1920, 1080)));
+}
+
+#[test]
+fn build_jobs_preserves_css_viewport_for_window_capture() {
+    let req = CaptureRequest {
+        url: "https://example.com".into(),
+        preset_ids: vec![],
+        custom_presets: vec![CustomPresetInput {
+            id: "window".into(),
+            label: "Janela".into(),
+            target_width: 924,
+            target_height: 668,
+            preserve_css_viewport: true,
+        }],
+        themes: vec![PrintTheme::Light],
+        scale: PrintScale::X2,
+        full_page: false,
+        ..Default::default()
+    };
+
+    let jobs = build_jobs(&req).unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].preset.id, "window");
+    assert_eq!((jobs[0].preset.width, jobs[0].preset.height), (924, 668));
+    assert!((jobs[0].device_scale_factor - 2.0).abs() < 1e-6);
+    assert_eq!(jobs[0].exact_pixel_size, None);
+    assert!(!jobs[0].preset.mobile);
 }

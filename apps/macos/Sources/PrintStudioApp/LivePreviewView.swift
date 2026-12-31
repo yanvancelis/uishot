@@ -5,16 +5,25 @@ import SwiftUI
 struct LivePreviewView: View {
     @Bindable var vm: StudioViewModel
 
-    var body: some View {
-        ZStack {
-            Color(nsColor: .underPageBackgroundColor)
-                .ignoresSafeArea()
+    private let windowTopInset: CGFloat = 0
+    private let windowHorizontalInset: CGFloat = 0
 
-            if let image = vm.previewImage {
-                VStack(spacing: 0) {
+    var body: some View {
+        GeometryReader { geo in
+            let available = CGSize(
+                width: max(280, geo.size.width - windowHorizontalInset * 2),
+                height: max(240, geo.size.height - windowTopInset)
+            )
+
+            ZStack {
+                Color(nsColor: .underPageBackgroundColor)
+
+                if let image = vm.previewImage {
+                    let isWindowMode = vm.previewPresetId == "window"
                     LiveCanvasView(
                         image: image,
                         cssSize: vm.previewCssSize,
+                        fillBounds: isWindowMode,
                         onMouse: { type, x, y, btn, count in
                             vm.engine.liveMouse(eventType: type, x: x, y: y, button: btn, clickCount: count)
                         },
@@ -25,67 +34,58 @@ struct LivePreviewView: View {
                             vm.engine.liveKey(eventType: type, text: text, key: key)
                         }
                     )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(nsColor: vm.previewTheme == "dark" ? .black : .white))
-                    .clipShape(
-                        UnevenRoundedRectangle(
-                            topLeadingRadius: 10,
-                            bottomLeadingRadius: 0,
-                            bottomTrailingRadius: 0,
-                            topTrailingRadius: 10,
-                            style: .continuous
-                        )
-                    )
-                    .overlay(
-                        UnevenRoundedRectangle(
-                            topLeadingRadius: 10,
-                            bottomLeadingRadius: 0,
-                            bottomTrailingRadius: 0,
-                            topTrailingRadius: 10,
-                            style: .continuous
-                        )
-                        .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
-                    )
-                    .shadow(color: .black.opacity(0.14), radius: 14, y: 4)
-                }
-                .padding(.top, 24)
-                .padding(.horizontal, 28)
-            } else if vm.isOpeningLive {
-                VStack(spacing: 12) {
-                    ProgressView()
-                        .controlSize(.regular)
-                    Text("Abrindo preview ao vivo…")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                VStack(spacing: 0) {
-                    DevicesIllustration()
-                        .foregroundStyle(.secondary.opacity(0.75))
-                        .padding(.bottom, 16)
-
-                    Text("Capture qualquer página em alta qualidade")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .padding(.bottom, 6)
-
-                    HStack(spacing: 4) {
-                        Text("Digite um endereço acima e pressione")
+                    .padding(.top, isWindowMode ? windowTopInset : 18)
+                    .padding(.horizontal, isWindowMode ? windowHorizontalInset : 22)
+                    .padding(.bottom, isWindowMode ? 0 : 18)
+                } else if vm.isOpeningLive {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                            .controlSize(.regular)
+                        Text("Abrindo preview ao vivo…")
+                            .font(.system(size: 13))
                             .foregroundStyle(.secondary)
-                        Text("↩")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .fill(Color.primary.opacity(0.08))
-                            )
                     }
-                    .font(.system(size: 13))
+                } else {
+                    VStack(spacing: 0) {
+                        DevicesIllustration()
+                            .foregroundStyle(.secondary.opacity(0.75))
+                            .padding(.bottom, 16)
+
+                        Text("Capture qualquer página em alta qualidade")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .padding(.bottom, 6)
+
+                        HStack(spacing: 4) {
+                            Text("Digite um endereço acima e pressione")
+                                .foregroundStyle(.secondary)
+                            Text("↩")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .fill(Color.primary.opacity(0.08))
+                                )
+                        }
+                        .font(.system(size: 13))
+                    }
+                    .multilineTextAlignment(.center)
+                    .padding(32)
                 }
-                .multilineTextAlignment(.center)
-                .padding(32)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .onAppear {
+                vm.updateWindowCanvasSize(available)
+            }
+            .onChange(of: geo.size) { _, newSize in
+                vm.updateWindowCanvasSize(
+                    CGSize(
+                        width: max(280, newSize.width - windowHorizontalInset * 2),
+                        height: max(240, newSize.height - windowTopInset)
+                    )
+                )
             }
         }
     }
@@ -124,6 +124,7 @@ private struct DevicesIllustration: View {
 private struct LiveCanvasView: NSViewRepresentable {
     let image: CGImage
     let cssSize: CGSize
+    let fillBounds: Bool
     let onMouse: (String, Double, Double, String, UInt32) -> Void
     let onWheel: (Double, Double, Double, Double) -> Void
     let onKey: (String, String, String) -> Void
@@ -133,6 +134,7 @@ private struct LiveCanvasView: NSViewRepresentable {
         view.onMouse = onMouse
         view.onWheel = onWheel
         view.onKey = onKey
+        view.fillBounds = fillBounds
         return view
     }
 
@@ -141,6 +143,7 @@ private struct LiveCanvasView: NSViewRepresentable {
         nsView.onWheel = onWheel
         nsView.onKey = onKey
         nsView.cssSize = cssSize
+        nsView.fillBounds = fillBounds
         nsView.currentImage = image
     }
 }
@@ -149,7 +152,10 @@ private final class LiveCanvasNSView: NSView {
     var currentImage: CGImage? {
         didSet { needsDisplay = true }
     }
-    var cssSize: CGSize = CGSize(width: 1440, height: 900)
+    var cssSize: CGSize = CGSize(width: 920, height: 680)
+    var fillBounds: Bool = true {
+        didSet { needsDisplay = true }
+    }
     var onMouse: ((String, Double, Double, String, UInt32) -> Void)?
     var onWheel: ((Double, Double, Double, Double) -> Void)?
     var onKey: ((String, String, String) -> Void)?
@@ -157,6 +163,9 @@ private final class LiveCanvasNSView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     private func imageRect() -> CGRect {
+        if fillBounds {
+            return bounds
+        }
         guard cssSize.width > 0, cssSize.height > 0, bounds.width > 0, bounds.height > 0 else {
             return bounds
         }
@@ -165,7 +174,7 @@ private final class LiveCanvasNSView: NSView {
         let h = cssSize.height * scale
         return CGRect(
             x: (bounds.width - w) / 2,
-            y: bounds.height - h,
+            y: (bounds.height - h) / 2,
             width: w,
             height: h
         )
@@ -184,9 +193,42 @@ private final class LiveCanvasNSView: NSView {
         super.draw(dirtyRect)
         guard let ctx = NSGraphicsContext.current?.cgContext, let img = currentImage else { return }
         let rect = imageRect()
+
         ctx.saveGState()
         ctx.interpolationQuality = .high
-        ctx.draw(img, in: rect)
+
+        if fillBounds {
+            // Modo Janela: preenche 100% da área sem faixa branca/preta (aspect-fill alinhado ao topo durante resize).
+            let imgW = CGFloat(img.width)
+            let imgH = CGFloat(img.height)
+            if imgW > 0 && imgH > 0 {
+                let scale = max(rect.width / imgW, rect.height / imgH)
+                let drawW = imgW * scale
+                let drawH = imgH * scale
+                let drawRect = CGRect(
+                    x: rect.minX,
+                    y: rect.maxY - drawH,
+                    width: drawW,
+                    height: drawH
+                )
+                ctx.clip(to: rect)
+                ctx.draw(img, in: drawRect)
+            } else {
+                ctx.draw(img, in: rect)
+            }
+        } else {
+            // Modo viewport fixo: desenha moldura justa somente ao redor da página, sem sobrar fundo branco.
+            ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 18, color: NSColor.black.withAlphaComponent(0.22).cgColor)
+            let path = CGPath(roundedRect: rect, cornerWidth: 10, cornerHeight: 10, transform: nil)
+            ctx.addPath(path)
+            ctx.clip()
+            ctx.draw(img, in: rect)
+            ctx.setStrokeColor(NSColor.separatorColor.cgColor)
+            ctx.setLineWidth(1)
+            ctx.addPath(path)
+            ctx.strokePath()
+        }
+
         ctx.restoreGState()
     }
 

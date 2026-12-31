@@ -119,10 +119,14 @@ final class StudioViewModel {
     var customWidth: Int = 2560
     var customHeight: Int = 1440
 
-    var previewPresetId: String = "desktop-app"
+    var windowViewportSize: CGSize = CGSize(width: 920, height: 680)
+    var windowDeviceEnabled: Bool = true
+    private var resizeDebounceTask: Task<Void, Never>?
+
+    var previewPresetId: String = "window"
     var previewTheme: String = "light"
     var previewImage: CGImage?
-    var previewCssSize: CGSize = CGSize(width: 1440, height: 900)
+    var previewCssSize: CGSize = CGSize(width: 920, height: 680)
     var isLiveActive: Bool = false
     var isOpeningLive: Bool = false
 
@@ -160,7 +164,7 @@ final class StudioViewModel {
     }
 
     var jobCount: Int {
-        (selectedPresetIds.count + (customEnabled ? 1 : 0)) * selectedThemes.count
+        (selectedPresetIds.count + (windowDeviceEnabled ? 1 : 0) + (customEnabled ? 1 : 0)) * selectedThemes.count
     }
 
     var customResolved: FfiResolvedCustom {
@@ -214,6 +218,7 @@ final class StudioViewModel {
 
     func deviceLabel(for presetId: String) -> String {
         switch presetId {
+        case "window": return "Janela"
         case "mobile-app": return "Mobile"
         case "tablet-app": return "Tablet"
         case "desktop-app": return "Desktop"
@@ -256,9 +261,20 @@ final class StudioViewModel {
         }
     }
 
+    func toggleWindowDevice() {
+        if windowDeviceEnabled {
+            let others = selectedPresetIds.count + (customEnabled ? 1 : 0)
+            guard others > 0 else { return }
+            windowDeviceEnabled = false
+        } else {
+            windowDeviceEnabled = true
+        }
+    }
+
     func toggleCustomDevice() {
         if customEnabled {
-            guard !selectedPresetIds.isEmpty else { return }
+            let others = selectedPresetIds.count + (windowDeviceEnabled ? 1 : 0)
+            guard others > 0 else { return }
             customEnabled = false
         } else {
             customEnabled = true
@@ -267,7 +283,7 @@ final class StudioViewModel {
 
     func togglePreset(_ id: String) {
         if selectedPresetIds.contains(id) {
-            let totalActive = selectedPresetIds.count + (customEnabled ? 1 : 0)
+            let totalActive = selectedPresetIds.count + (windowDeviceEnabled ? 1 : 0) + (customEnabled ? 1 : 0)
             guard totalActive > 1 else { return }
             selectedPresetIds.remove(id)
         } else {
@@ -300,6 +316,38 @@ final class StudioViewModel {
         previewTheme = theme
         if isLiveActive {
             engine.liveSetTheme(theme: theme)
+        }
+    }
+
+    func selectWindowPreview() {
+        previewPresetId = "window"
+        let w = max(280, Int(windowViewportSize.width.rounded()))
+        let h = max(240, Int(windowViewportSize.height.rounded()))
+        previewCssSize = CGSize(width: w, height: h)
+        if isLiveActive {
+            engine.liveResize(width: UInt32(w), height: UInt32(h), mobile: w < 600 && h > w)
+        }
+    }
+
+    func updateWindowCanvasSize(_ size: CGSize) {
+        let w = max(280, Int(size.width.rounded()))
+        let h = max(240, Int(size.height.rounded()))
+        let prevW = Int(windowViewportSize.width.rounded())
+        let prevH = Int(windowViewportSize.height.rounded())
+        if abs(w - prevW) < 2 && abs(h - prevH) < 2 {
+            return
+        }
+        windowViewportSize = CGSize(width: w, height: h)
+        guard previewPresetId == "window" else { return }
+        previewCssSize = CGSize(width: w, height: h)
+        guard isLiveActive else { return }
+
+        resizeDebounceTask?.cancel()
+        let engineRef = self.engine
+        resizeDebounceTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(90))
+            guard !Task.isCancelled else { return }
+            engineRef.liveResize(width: UInt32(w), height: UInt32(h), mobile: w < 600 && h > w)
         }
     }
 
@@ -346,9 +394,28 @@ final class StudioViewModel {
             }
         }
 
-        guard let preset = preset(byId: previewPresetId) ?? presets.first else {
+        let openWidth: UInt32
+        let openHeight: UInt32
+        let openMobile: Bool
+        if previewPresetId == "window" {
+            let w = max(280, Int(windowViewportSize.width.rounded()))
+            let h = max(240, Int(windowViewportSize.height.rounded()))
+            openWidth = UInt32(w)
+            openHeight = UInt32(h)
+            openMobile = w < 600 && h > w
+        } else if previewPresetId == "custom" {
+            let resolved = customResolved
+            openWidth = resolved.cssWidth
+            openHeight = resolved.cssHeight
+            openMobile = resolved.mobile
+        } else if let preset = preset(byId: previewPresetId) ?? presets.first {
+            openWidth = preset.width
+            openHeight = preset.height
+            openMobile = preset.mobile
+        } else {
             return
         }
+        previewCssSize = CGSize(width: Int(openWidth), height: Int(openHeight))
         let theme = previewTheme
         isOpeningLive = true
         statusText = "Abrindo preview…"
@@ -376,9 +443,9 @@ final class StudioViewModel {
             do {
                 try engineRef.liveOpen(
                     url: raw,
-                    width: preset.width,
-                    height: preset.height,
-                    mobile: preset.mobile,
+                    width: openWidth,
+                    height: openHeight,
+                    mobile: openMobile,
                     theme: theme,
                     frameListener: bridge
                 )
@@ -457,14 +524,29 @@ final class StudioViewModel {
             .filter { selectedPresetIds.contains($0) }
         let orderedThemes = ["light", "dark"].filter { selectedThemes.contains($0) }
 
-        let customList: [FfiCustomPreset] = customEnabled
-            ? [FfiCustomPreset(
-                id: "custom",
-                label: "Personalizado",
-                targetWidth: UInt32(max(240, min(7680, customWidth))),
-                targetHeight: UInt32(max(240, min(7680, customHeight)))
-            )]
-            : []
+        var customList: [FfiCustomPreset] = []
+        if windowDeviceEnabled {
+            customList.append(
+                FfiCustomPreset(
+                    id: "window",
+                    label: "Janela",
+                    targetWidth: UInt32(max(280, Int(windowViewportSize.width.rounded()))),
+                    targetHeight: UInt32(max(240, Int(windowViewportSize.height.rounded()))),
+                    preserveCssViewport: true
+                )
+            )
+        }
+        if customEnabled {
+            customList.append(
+                FfiCustomPreset(
+                    id: "custom",
+                    label: "Personalizado",
+                    targetWidth: UInt32(max(240, min(7680, customWidth))),
+                    targetHeight: UInt32(max(240, min(7680, customHeight))),
+                    preserveCssViewport: false
+                )
+            )
+        }
 
         let req = FfiCaptureRequest(
             url: rawUrl,

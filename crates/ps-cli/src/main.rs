@@ -177,6 +177,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     label: "Personalizado".into(),
                     target_width,
                     target_height,
+                    preserve_css_viewport: false,
                 });
             }
 

@@ -43,6 +43,7 @@ pub struct FfiCustomPreset {
     pub label: String,
     pub target_width: u32,
     pub target_height: u32,
+    pub preserve_css_viewport: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -249,6 +250,7 @@ fn convert_request(req: &FfiCaptureRequest) -> Result<CaptureRequest, FfiError> 
                 label: c.label.clone(),
                 target_width: c.target_width,
                 target_height: c.target_height,
+                preserve_css_viewport: c.preserve_css_viewport,
             })
             .collect(),
         themes,

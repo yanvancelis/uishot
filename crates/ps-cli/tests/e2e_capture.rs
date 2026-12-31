@@ -89,6 +89,7 @@ async fn e2e_parallel_capture_modal_and_zip() {
             label: "Personalizado".into(),
             target_width: 1920,
             target_height: 1080,
+            preserve_css_viewport: false,
         }],
         themes: vec![PrintTheme::Dark, PrintTheme::Light],
         scale: PrintScale::X2,

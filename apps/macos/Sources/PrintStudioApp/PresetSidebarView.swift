@@ -66,6 +66,15 @@ struct PresetSidebarView: View {
                             .padding(.horizontal, 8)
                             .padding(.bottom, 4)
 
+                        SidebarCheckRow(
+                            isChecked: vm.windowDeviceEnabled,
+                            icon: "macwindow",
+                            title: "Janela",
+                            trailing: "\(Int(vm.windowViewportSize.width))×\(Int(vm.windowViewportSize.height))"
+                        ) {
+                            vm.toggleWindowDevice()
+                        }
+
                         ForEach(vm.primaryPresets, id: \.id) { preset in
                             SidebarCheckRow(
                                 isChecked: vm.selectedPresetIds.contains(preset.id),

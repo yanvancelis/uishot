@@ -371,8 +371,38 @@ pub fn build_jobs(request: &CaptureRequest) -> Result<Vec<CaptureJob>, CoreError
     for custom in &request.custom_presets {
         let tw = custom.target_width.clamp(240, 7_680);
         let th = custom.target_height.clamp(240, 7_680);
-        let resolved = resolve_custom_viewport(tw, th);
-        let scale_u8 = resolved.device_scale_factor.round().clamp(1.0, 3.0) as u8;
+
+        let (css_w, css_h, dsf, scale_u8, mobile, exact_pixel_size, hint) =
+            if custom.preserve_css_viewport {
+                let is_mobile = tw < 600 && th > tw;
+                let s = request.scale.value();
+                (
+                    tw,
+                    th,
+                    request.scale.as_f64(),
+                    s,
+                    is_mobile,
+                    None,
+                    format!("{tw}×{th} · {s}×"),
+                )
+            } else {
+                let resolved = resolve_custom_viewport(tw, th);
+                let s = resolved.device_scale_factor.round().clamp(1.0, 3.0) as u8;
+                (
+                    resolved.css_width,
+                    resolved.css_height,
+                    resolved.device_scale_factor,
+                    s,
+                    resolved.mobile,
+                    if request.full_page {
+                        None
+                    } else {
+                        Some((tw, th))
+                    },
+                    format!("{tw}×{th} · {}", resolved.scale_label),
+                )
+            };
+
         let synth_preset = Preset {
             id: if custom.id.trim().is_empty() {
                 "custom".into()
@@ -384,10 +414,10 @@ pub fn build_jobs(request: &CaptureRequest) -> Result<Vec<CaptureJob>, CoreError
             } else {
                 custom.label.trim().to_string()
             },
-            hint: format!("{tw}×{th} · {}", resolved.scale_label),
-            width: resolved.css_width,
-            height: resolved.css_height,
-            mobile: resolved.mobile,
+            hint,
+            width: css_w,
+            height: css_h,
+            mobile,
             group: PresetGroup::App,
         };
 
@@ -397,12 +427,8 @@ pub fn build_jobs(request: &CaptureRequest) -> Result<Vec<CaptureJob>, CoreError
                 preset: synth_preset.clone(),
                 theme: *theme,
                 scale: PrintScale::new(scale_u8).unwrap_or(PrintScale::X2),
-                device_scale_factor: resolved.device_scale_factor,
-                exact_pixel_size: if request.full_page {
-                    None
-                } else {
-                    Some((tw, th))
-                },
+                device_scale_factor: dsf,
+                exact_pixel_size,
                 wait_ms,
                 full_page: request.full_page,
                 open_selector: open_selector.clone(),

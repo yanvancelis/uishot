@@ -32,6 +32,8 @@ pub struct CustomPresetInput {
     pub label: String,
     pub target_width: u32,
     pub target_height: u32,
+    #[serde(default)]
+    pub preserve_css_viewport: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -221,8 +221,8 @@ impl LiveSession {
                 json!({
                     "format": "jpeg",
                     "quality": 82,
-                    "maxWidth": width.clamp(320, 1920),
-                    "maxHeight": height.clamp(320, 1920),
+                    "maxWidth": width.clamp(240, 3840),
+                    "maxHeight": height.clamp(240, 3840),
                     "everyNthFrame": 1,
                 }),
                 Duration::from_secs(10),

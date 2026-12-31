@@ -206,6 +206,16 @@ struct PrintStudioApp: App {
             // Dispositivos
             CommandMenu("Dispositivos") {
                 Button {
+                    vm.toggleWindowDevice()
+                } label: {
+                    Label(
+                        "Janela · \(Int(vm.windowViewportSize.width))×\(Int(vm.windowViewportSize.height))",
+                        systemImage: vm.windowDeviceEnabled ? "checkmark" : ""
+                    )
+                }
+                .keyboardShortcut("0", modifiers: [.command])
+
+                Button {
                     vm.togglePreset("mobile-app")
                 } label: {
                     Label("Mobile · 390", systemImage: vm.selectedPresetIds.contains("mobile-app") ? "checkmark" : "")
@@ -294,6 +304,18 @@ struct PrintStudioApp: App {
                 Divider()
 
                 Menu("Viewport do Preview") {
+                    Button {
+                        vm.selectWindowPreview()
+                    } label: {
+                        Label(
+                            "Tamanho da Janela (\(Int(vm.windowViewportSize.width))×\(Int(vm.windowViewportSize.height)))",
+                            systemImage: vm.previewPresetId == "window" ? "checkmark" : ""
+                        )
+                    }
+                    .keyboardShortcut("0", modifiers: [.command, .option])
+
+                    Divider()
+
                     Button {
                         vm.selectPreviewPreset("desktop-app")
                     } label: {
