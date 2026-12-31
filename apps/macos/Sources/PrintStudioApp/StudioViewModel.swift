@@ -92,17 +92,34 @@ private final class FrameCallbackBridge: LiveFrameListener, @unchecked Sendable 
     }
 }
 
+private final class BrowserDownloadBridge: BrowserDownloadListener, @unchecked Sendable {
+    private let handler: (FfiDownloadProgress) -> Void
+    init(_ handler: @escaping (FfiDownloadProgress) -> Void) {
+        self.handler = handler
+    }
+    func onProgress(progress: FfiDownloadProgress) {
+        handler(progress)
+    }
+}
+
 @Observable
 @MainActor
 final class StudioViewModel {
     static let shared = StudioViewModel()
     static let primaryDeviceIds: [String] = ["mobile-app", "tablet-app", "desktop-app"]
     private static let outputDirDefaultsKey = "outputBaseDirectory"
+    private static let preferredBrowserDefaultsKey = "preferredBrowserPath"
 
     let engine: PrintStudioEngine
     let presets: [FfiPreset]
-    let browserInfo: String?
     let sessionDirectory: URL
+
+    var availableBrowsers: [FfiBrowserInfo] = []
+    var selectedBrowserPath: String = ""
+    var isDownloadingBrowser: Bool = false
+    var browserDownloadPhase: String = ""
+    var browserDownloadFraction: Double = 0
+    var browserDownloadDetail: String = ""
 
     var urlText: String = ""
     var selectedPresetIds: Set<String> = ["mobile-app", "tablet-app", "desktop-app"]
@@ -159,10 +176,20 @@ final class StudioViewModel {
     init() {
         self.engine = PrintStudioEngine()
         self.presets = self.engine.listPresets()
-        self.browserInfo = self.engine.detectBrowser()
+        self.availableBrowsers = self.engine.listBrowsers()
         self.sessionDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("print-studio-session-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: self.sessionDirectory, withIntermediateDirectories: true)
+
+        if let savedBrowser = UserDefaults.standard.string(forKey: Self.preferredBrowserDefaultsKey),
+           !savedBrowser.isEmpty,
+           FileManager.default.fileExists(atPath: savedBrowser) {
+            self.selectedBrowserPath = savedBrowser
+            self.engine.setPreferredBrowser(path: savedBrowser)
+        } else {
+            self.selectedBrowserPath = ""
+            self.engine.setPreferredBrowser(path: nil)
+        }
 
         if let saved = UserDefaults.standard.string(forKey: Self.outputDirDefaultsKey), !saved.isEmpty {
             self.outputBaseDirectory = URL(fileURLWithPath: saved, isDirectory: true)
@@ -170,6 +197,85 @@ final class StudioViewModel {
             self.outputBaseDirectory = FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Pictures/Capturas", isDirectory: true)
         }
+    }
+
+    func refreshBrowsers() {
+        availableBrowsers = engine.listBrowsers()
+        if !selectedBrowserPath.isEmpty && !FileManager.default.fileExists(atPath: selectedBrowserPath) {
+            selectBrowser(path: nil)
+        }
+    }
+
+    func selectBrowser(path: String?) {
+        let trimmed = path?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            selectedBrowserPath = ""
+            UserDefaults.standard.removeObject(forKey: Self.preferredBrowserDefaultsKey)
+            engine.setPreferredBrowser(path: nil)
+        } else {
+            selectedBrowserPath = trimmed
+            UserDefaults.standard.set(trimmed, forKey: Self.preferredBrowserDefaultsKey)
+            engine.setPreferredBrowser(path: trimmed)
+        }
+    }
+
+    func installManagedBrowser() {
+        guard !isDownloadingBrowser else { return }
+        errorMessage = nil
+        isDownloadingBrowser = true
+        browserDownloadPhase = "Preparando download…"
+        browserDownloadFraction = 0
+        browserDownloadDetail = ""
+
+        let bridge = BrowserDownloadBridge { [weak self] progress in
+            let frac: Double
+            let detail: String
+            if progress.totalBytes > 0 {
+                frac = min(1.0, max(0.0, Double(progress.downloadedBytes) / Double(progress.totalBytes)))
+                let dlMb = Double(progress.downloadedBytes) / (1024.0 * 1024.0)
+                let totMb = Double(progress.totalBytes) / (1024.0 * 1024.0)
+                detail = String(format: "%.1f / %.1f MB", dlMb, totMb)
+            } else {
+                frac = 0
+                detail = ""
+            }
+            let phase = progress.phase
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.browserDownloadPhase = phase
+                self.browserDownloadFraction = frac
+                self.browserDownloadDetail = detail
+            }
+        }
+
+        let engineRef = self.engine
+        Task.detached { [weak self] in
+            do {
+                let info = try engineRef.downloadManagedBrowser(listener: bridge)
+                await self?.finishBrowserDownload(info: info, error: nil)
+            } catch {
+                await self?.finishBrowserDownload(info: nil, error: error.localizedDescription)
+            }
+        }
+    }
+
+    private func finishBrowserDownload(info: FfiBrowserInfo?, error: String?) {
+        isDownloadingBrowser = false
+        if let error {
+            browserDownloadPhase = ""
+            browserDownloadDetail = ""
+            browserDownloadFraction = 0
+            errorMessage = error
+            return
+        }
+        refreshBrowsers()
+        if let info {
+            selectBrowser(path: info.path)
+            statusText = "\(info.name) pronto"
+        }
+        browserDownloadPhase = ""
+        browserDownloadDetail = ""
+        browserDownloadFraction = 1
     }
 
     var sessionSubtitle: String {

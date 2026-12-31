@@ -2,7 +2,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
-use ps_cdp::{capture_batch, discover_browser, probe_browser_version};
+use ps_cdp::{
+    capture_batch, discover_all_browsers, download_chrome_for_testing, probe_browser_version,
+    DownloadProgress,
+};
 use ps_core::{
     assert_capture_url, default_presets, normalize_url, CaptureEvent, CaptureRequest,
     CustomPresetInput, OutputFormat, PrintScale, PrintTheme,
@@ -23,8 +26,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Verifica o navegador Chromium detectado no sistema
+    /// Verifica os navegadores Chromium detectados no sistema
     Doctor,
+    /// Baixa e instala o Chrome for Testing gerenciado pelo Print Studio
+    InstallBrowser,
     /// Lista os presets de resolução disponíveis
     Presets,
     /// Captura uma URL em lote (resolução × tema × DPI)
@@ -67,6 +72,9 @@ enum Commands {
         /// Diretório de saída (padrão: cache do Print Studio)
         #[arg(long, short)]
         out: Option<PathBuf>,
+        /// Caminho explícito de um navegador Chromium (ex: Microsoft Edge, Brave, Chrome)
+        #[arg(long)]
+        browser: Option<PathBuf>,
         /// Gera um arquivo ZIP ao final da captura
         #[arg(long, default_value_t = false)]
         zip: bool,
@@ -92,19 +100,57 @@ async fn main() {
 async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     match cli.command {
         Commands::Doctor => {
-            match discover_browser() {
-                Some(bin) => {
-                    let version = probe_browser_version(&bin).unwrap_or_else(|| "desconhecida".into());
-                    println!("✓ Navegador encontrado: {}", bin.name);
-                    println!("  Caminho: {}", bin.path.display());
-                    println!("  Versão:  {version}");
-                }
-                None => {
-                    eprintln!("✗ Nenhum navegador Chromium encontrado.");
-                    eprintln!("  Instale Google Chrome, Brave ou Microsoft Edge, ou defina PRINT_STUDIO_CHROME.");
-                    std::process::exit(1);
-                }
+            let browsers = discover_all_browsers();
+            if browsers.is_empty() {
+                eprintln!("✗ Nenhum navegador Chromium encontrado.");
+                eprintln!("  Instale Google Chrome, Microsoft Edge ou Brave, defina PRINT_STUDIO_CHROME");
+                eprintln!("  ou execute: ps-cli install-browser");
+                std::process::exit(1);
             }
+            println!("✓ {} navegador(es) Chromium encontrado(s):\n", browsers.len());
+            for (idx, bin) in browsers.iter().enumerate() {
+                let marker = if idx == 0 { "*" } else { " " };
+                let version = probe_browser_version(bin).unwrap_or_else(|| "desconhecida".into());
+                println!("{marker} {} [{}]", bin.name, bin.source.as_str());
+                println!("    Caminho: {}", bin.path.display());
+                println!("    Versão:  {version}");
+            }
+            println!("\n* padrão automático");
+            Ok(())
+        }
+        Commands::InstallBrowser => {
+            let last_pct = Arc::new(std::sync::Mutex::new(None::<u64>));
+            let last_phase = Arc::new(std::sync::Mutex::new(String::new()));
+            let on_progress: Arc<dyn Fn(DownloadProgress) + Send + Sync> =
+                Arc::new(move |p: DownloadProgress| {
+                    let mut phase_guard = last_phase.lock().unwrap();
+                    let phase_changed = *phase_guard != p.phase;
+                    if phase_changed {
+                        *phase_guard = p.phase.clone();
+                    }
+                    drop(phase_guard);
+
+                    if let Some(pct) = p
+                        .downloaded_bytes
+                        .saturating_mul(100)
+                        .checked_div(p.total_bytes)
+                    {
+                        let mut pct_guard = last_pct.lock().unwrap();
+                        let pct_changed = *pct_guard != Some(pct) && (pct % 5 == 0 || pct == 100);
+                        if phase_changed || pct_changed {
+                            *pct_guard = Some(pct);
+                            let dl_mb = p.downloaded_bytes as f64 / (1024.0 * 1024.0);
+                            let tot_mb = p.total_bytes as f64 / (1024.0 * 1024.0);
+                            println!("  {} ({dl_mb:.1} / {tot_mb:.1} MB — {pct}%)", p.phase);
+                        }
+                    } else if phase_changed {
+                        println!("  {}", p.phase);
+                    }
+                });
+
+            let bin = download_chrome_for_testing(on_progress).await?;
+            println!("\n✓ Navegador instalado: {}", bin.name);
+            println!("  Caminho: {}", bin.path.display());
             Ok(())
         }
         Commands::Presets => {
@@ -136,6 +182,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             cookie,
             concurrency,
             out,
+            browser,
             zip,
         } => {
             let normalized = normalize_url(&url);
@@ -195,6 +242,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 optimize_png: optimize,
                 concurrency,
                 output_dir: out,
+                browser_path: browser,
             };
 
             let cancel = CancellationToken::new();

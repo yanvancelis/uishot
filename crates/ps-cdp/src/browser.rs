@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -7,98 +8,288 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use uuid::Uuid;
 
+use crate::download::find_managed_browser;
 use crate::CdpError;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrowserSource {
+    Custom,
+    Managed,
+    System,
+    Playwright,
+}
+
+impl BrowserSource {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Custom => "custom",
+            Self::Managed => "managed",
+            Self::System => "system",
+            Self::Playwright => "playwright",
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct BrowserBinary {
     pub name: String,
     pub path: PathBuf,
+    pub source: BrowserSource,
 }
 
-/// Localiza Chrome, Brave, Edge, Chromium ou cache do Playwright automaticamente.
-pub fn discover_browser() -> Option<BrowserBinary> {
+fn push_unique(out: &mut Vec<BrowserBinary>, seen: &mut HashSet<PathBuf>, bin: BrowserBinary) {
+    let key = fs::canonicalize(&bin.path).unwrap_or_else(|_| bin.path.clone());
+    if seen.insert(key) {
+        out.push(bin);
+    }
+}
+
+fn infer_browser_name(path: &Path) -> String {
+    for ancestor in path.ancestors() {
+        if let Some(ext) = ancestor.extension().and_then(|e| e.to_str()) {
+            if ext.eq_ignore_ascii_case("app") {
+                if let Some(stem) = ancestor.file_stem().and_then(|s| s.to_str()) {
+                    return stem.to_string();
+                }
+            }
+        }
+    }
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| "Custom".into())
+}
+
+/// Lista todos os navegadores Chromium encontrados no sistema (sem duplicatas por caminho canônico).
+pub fn discover_all_browsers() -> Vec<BrowserBinary> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+
     if let Ok(custom) = std::env::var("PRINT_STUDIO_CHROME") {
         let p = PathBuf::from(custom.trim());
         if p.is_file() {
-            return Some(BrowserBinary {
-                name: "Custom (PRINT_STUDIO_CHROME)".into(),
-                path: p,
-            });
+            push_unique(
+                &mut out,
+                &mut seen,
+                BrowserBinary {
+                    name: "Custom (PRINT_STUDIO_CHROME)".into(),
+                    path: p,
+                    source: BrowserSource::Custom,
+                },
+            );
         }
+    }
+
+    if let Some(managed) = find_managed_browser() {
+        push_unique(&mut out, &mut seen, managed);
     }
 
     #[cfg(target_os = "macos")]
     {
-        let candidates = [
-            ("Google Chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
-            ("Brave Browser", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
-            ("Microsoft Edge", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
-            ("Chromium", "/Applications/Chromium.app/Contents/MacOS/Chromium"),
+        let apps: [(&str, &str); 9] = [
+            ("Google Chrome", "Google Chrome.app/Contents/MacOS/Google Chrome"),
+            ("Google Chrome Canary", "Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary"),
+            ("Microsoft Edge", "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+            ("Microsoft Edge Beta", "Microsoft Edge Beta.app/Contents/MacOS/Microsoft Edge Beta"),
+            ("Brave Browser", "Brave Browser.app/Contents/MacOS/Brave Browser"),
+            ("Arc", "Arc.app/Contents/MacOS/Arc"),
+            ("Vivaldi", "Vivaldi.app/Contents/MacOS/Vivaldi"),
+            ("Opera", "Opera.app/Contents/MacOS/Opera"),
+            ("Chromium", "Chromium.app/Contents/MacOS/Chromium"),
         ];
-        for (name, path) in candidates {
-            let p = PathBuf::from(path);
-            if p.is_file() {
-                return Some(BrowserBinary {
-                    name: name.into(),
-                    path: p,
-                });
+
+        let mut app_dirs = vec![PathBuf::from("/Applications")];
+        if let Some(home) = std::env::var_os("HOME") {
+            app_dirs.push(PathBuf::from(home).join("Applications"));
+        }
+
+        for (name, rel) in apps {
+            for base in &app_dirs {
+                let p = base.join(rel);
+                if p.is_file() {
+                    push_unique(
+                        &mut out,
+                        &mut seen,
+                        BrowserBinary {
+                            name: name.into(),
+                            path: p,
+                            source: BrowserSource::System,
+                        },
+                    );
+                }
             }
         }
+
         if let Some(pw) = find_playwright_chromium_macos() {
-            return Some(BrowserBinary {
-                name: "Playwright Chromium".into(),
-                path: pw,
-            });
+            push_unique(
+                &mut out,
+                &mut seen,
+                BrowserBinary {
+                    name: "Playwright Chromium".into(),
+                    path: pw,
+                    source: BrowserSource::Playwright,
+                },
+            );
         }
     }
 
     #[cfg(target_os = "windows")]
     {
-        let mut candidates = vec![
-            ("Google Chrome", PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe")),
-            ("Google Chrome (x86)", PathBuf::from(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe")),
-            ("Microsoft Edge", PathBuf::from(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")),
-            ("Microsoft Edge", PathBuf::from(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe")),
-            ("Brave Browser", PathBuf::from(r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe")),
-        ];
-        if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
-            candidates.push((
-                "Google Chrome (User)",
-                Path::new(&local_app).join(r"Google\Chrome\Application\chrome.exe"),
-            ));
+        let mut bases = Vec::new();
+        if let Some(pf) = std::env::var_os("ProgramFiles") {
+            bases.push(PathBuf::from(pf));
+        } else {
+            bases.push(PathBuf::from(r"C:\Program Files"));
         }
-        for (name, p) in candidates {
-            if p.is_file() {
-                return Some(BrowserBinary {
-                    name: name.into(),
-                    path: p,
-                });
+        if let Some(pf86) = std::env::var_os("ProgramFiles(x86)") {
+            bases.push(PathBuf::from(pf86));
+        } else {
+            bases.push(PathBuf::from(r"C:\Program Files (x86)"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            bases.push(PathBuf::from(local));
+        }
+
+        // Prioriza Microsoft Edge no Windows (pré-instalado e suporta CDP nativamente).
+        let candidates: [(&str, &str); 7] = [
+            ("Microsoft Edge", r"Microsoft\Edge\Application\msedge.exe"),
+            ("Google Chrome", r"Google\Chrome\Application\chrome.exe"),
+            ("Brave Browser", r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+            ("Vivaldi", r"Vivaldi\Application\vivaldi.exe"),
+            ("Opera", r"Programs\Opera\opera.exe"),
+            ("Opera", r"Opera\opera.exe"),
+            ("Chromium", r"Chromium\Application\chrome.exe"),
+        ];
+
+        for (name, rel) in candidates {
+            for base in &bases {
+                let p = base.join(rel);
+                if p.is_file() {
+                    push_unique(
+                        &mut out,
+                        &mut seen,
+                        BrowserBinary {
+                            name: name.into(),
+                            path: p,
+                            source: BrowserSource::System,
+                        },
+                    );
+                }
             }
+        }
+
+        if let Some(pw) = find_playwright_chromium_windows() {
+            push_unique(
+                &mut out,
+                &mut seen,
+                BrowserBinary {
+                    name: "Playwright Chromium".into(),
+                    path: pw,
+                    source: BrowserSource::Playwright,
+                },
+            );
         }
     }
 
     #[cfg(target_os = "linux")]
     {
-        let candidates = [
+        let candidates: [(&str, &str); 9] = [
             ("Google Chrome", "/usr/bin/google-chrome"),
             ("Google Chrome Stable", "/usr/bin/google-chrome-stable"),
+            ("Microsoft Edge", "/usr/bin/microsoft-edge"),
+            ("Microsoft Edge Stable", "/usr/bin/microsoft-edge-stable"),
             ("Chromium", "/usr/bin/chromium"),
             ("Chromium Browser", "/usr/bin/chromium-browser"),
             ("Brave Browser", "/usr/bin/brave-browser"),
-            ("Microsoft Edge", "/usr/bin/microsoft-edge"),
+            ("Vivaldi", "/usr/bin/vivaldi"),
+            ("Chromium (Snap)", "/snap/bin/chromium"),
         ];
         for (name, path) in candidates {
             let p = PathBuf::from(path);
             if p.is_file() {
-                return Some(BrowserBinary {
-                    name: name.into(),
-                    path: p,
-                });
+                push_unique(
+                    &mut out,
+                    &mut seen,
+                    BrowserBinary {
+                        name: name.into(),
+                        path: p,
+                        source: BrowserSource::System,
+                    },
+                );
             }
+        }
+
+        // Busca adicional no PATH
+        let path_bins: [(&str, &str); 8] = [
+            ("Google Chrome", "google-chrome"),
+            ("Google Chrome Stable", "google-chrome-stable"),
+            ("Microsoft Edge", "microsoft-edge"),
+            ("Microsoft Edge Stable", "microsoft-edge-stable"),
+            ("Chromium", "chromium"),
+            ("Chromium Browser", "chromium-browser"),
+            ("Brave Browser", "brave-browser"),
+            ("Vivaldi", "vivaldi"),
+        ];
+        if let Some(path_var) = std::env::var_os("PATH") {
+            for (name, bin_name) in path_bins {
+                for dir in std::env::split_paths(&path_var) {
+                    let p = dir.join(bin_name);
+                    if p.is_file() {
+                        push_unique(
+                            &mut out,
+                            &mut seen,
+                            BrowserBinary {
+                                name: name.into(),
+                                path: p,
+                                source: BrowserSource::System,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+
+        if let Some(pw) = find_playwright_chromium_linux() {
+            push_unique(
+                &mut out,
+                &mut seen,
+                BrowserBinary {
+                    name: "Playwright Chromium".into(),
+                    path: pw,
+                    source: BrowserSource::Playwright,
+                },
+            );
         }
     }
 
-    None
+    out
+}
+
+/// Localiza o navegador Chromium padrão (primeiro da lista descoberta).
+pub fn discover_browser() -> Option<BrowserBinary> {
+    discover_all_browsers().into_iter().next()
+}
+
+/// Resolve o navegador a usar: se `preferred` for um arquivo válido, usa-o; caso contrário, fallback para `discover_browser()`.
+pub fn resolve_browser(preferred: Option<&Path>) -> Option<BrowserBinary> {
+    if let Some(path) = preferred {
+        if path.is_file() {
+            let target_canon = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            if let Some(found) = discover_all_browsers()
+                .into_iter()
+                .find(|b| fs::canonicalize(&b.path).unwrap_or_else(|_| b.path.clone()) == target_canon)
+            {
+                return Some(found);
+            }
+            return Some(BrowserBinary {
+                name: infer_browser_name(path),
+                path: path.to_path_buf(),
+                source: BrowserSource::Custom,
+            });
+        }
+    }
+    discover_browser()
 }
 
 #[cfg(target_os = "macos")]
@@ -114,6 +305,7 @@ fn find_playwright_chromium_macos() -> Option<PathBuf> {
         }
         let sub_candidates = [
             entry.path().join("chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"),
+            entry.path().join("chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"),
             entry.path().join("chrome-mac/Chromium.app/Contents/MacOS/Chromium"),
         ];
         for p in sub_candidates {
@@ -126,16 +318,76 @@ fn find_playwright_chromium_macos() -> Option<PathBuf> {
     found.pop()
 }
 
+#[cfg(target_os = "windows")]
+fn find_playwright_chromium_windows() -> Option<PathBuf> {
+    let local_app = std::env::var_os("LOCALAPPDATA")?;
+    let cache_dir = PathBuf::from(local_app).join("ms-playwright");
+    let entries = fs::read_dir(cache_dir).ok()?;
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with("chromium-") {
+            continue;
+        }
+        let sub_candidates = [
+            entry.path().join(r"chrome-win64\chrome.exe"),
+            entry.path().join(r"chrome-win\chrome.exe"),
+        ];
+        for p in sub_candidates {
+            if p.is_file() {
+                found.push(p);
+            }
+        }
+    }
+    found.sort();
+    found.pop()
+}
+
+#[cfg(target_os = "linux")]
+fn find_playwright_chromium_linux() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    let cache_dir = PathBuf::from(home).join(".cache/ms-playwright");
+    let entries = fs::read_dir(cache_dir).ok()?;
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with("chromium-") {
+            continue;
+        }
+        let sub_candidates = [
+            entry.path().join("chrome-linux64/chrome"),
+            entry.path().join("chrome-linux/chrome"),
+        ];
+        for p in sub_candidates {
+            if p.is_file() {
+                found.push(p);
+            }
+        }
+    }
+    found.sort();
+    found.pop()
+}
+
 pub fn probe_browser_version(binary: &BrowserBinary) -> Option<String> {
-    let out = std::process::Command::new(&binary.path)
-        .arg("--version")
-        .output()
-        .ok()?;
-    if !out.status.success() {
+    // No Windows, chamar chrome.exe/msedge.exe --version abre janela GUI e não escreve em stdout.
+    #[cfg(target_os = "windows")]
+    {
+        let _ = binary;
         return None;
     }
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if text.is_empty() { None } else { Some(text) }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let out = std::process::Command::new(&binary.path)
+            .arg("--version")
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if text.is_empty() { None } else { Some(text) }
+    }
 }
 
 pub struct BrowserProcess {
@@ -184,6 +436,12 @@ impl BrowserProcess {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+
+        #[cfg(target_os = "windows")]
+        {
+            // CREATE_NO_WINDOW (0x0800_0000): evita janela de console ao lançar Chrome/Edge no Windows.
+            cmd.creation_flags(0x0800_0000);
+        }
 
         let mut child = cmd
             .spawn()

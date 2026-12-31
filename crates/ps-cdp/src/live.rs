@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -14,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 use crate::batch::{
     configure_emulation, make_run_dir, persist_shot, run_dom_prep_and_capture, EmulationConfig,
 };
-use crate::browser::{discover_browser, BrowserProcess};
+use crate::browser::{resolve_browser, BrowserProcess};
 use crate::protocol::CdpConnection;
 use crate::CdpError;
 
@@ -51,9 +52,10 @@ impl LiveSession {
         height: u32,
         mobile: bool,
         theme: PrintTheme,
+        preferred_browser: Option<&Path>,
         on_frame: Arc<dyn Fn(LiveFrame) + Send + Sync>,
     ) -> Result<Self, CdpError> {
-        let binary = discover_browser().ok_or(CdpError::BrowserNotFound)?;
+        let binary = resolve_browser(preferred_browser).ok_or(CdpError::BrowserNotFound)?;
         let browser = BrowserProcess::launch(&binary, None).await?;
         let conn = CdpConnection::connect(&browser.ws_url).await?;
 

@@ -34,7 +34,8 @@ image = { version = "0.25", default-features = false, features = ["png", "webp",
 png = "0.18"
 fast_image_resize = { version = "5", features = ["image"] }
 oxipng = { version = "9", default-features = false, features = ["parallel", "zopfli"] }
-zip = { version = "2", default-features = false }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 clap = { version = "4", features = ["derive"] }
 uniffi = { version = "0.28", features = ["cli", "tokio"] }
 percent-encoding = "2"

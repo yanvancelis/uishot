@@ -51,6 +51,8 @@ pub struct CaptureRequest {
     pub optimize_png: bool,
     pub concurrency: usize,
     pub output_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub browser_path: Option<PathBuf>,
 }
 
 impl Default for CaptureRequest {
@@ -69,6 +71,7 @@ impl Default for CaptureRequest {
             optimize_png: false,
             concurrency: 4,
             output_dir: None,
+            browser_path: None,
         }
     }
 }

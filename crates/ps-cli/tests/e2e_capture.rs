@@ -101,6 +101,7 @@ async fn e2e_parallel_capture_modal_and_zip() {
         optimize_png: false,
         concurrency: 4,
         output_dir: Some(out_dir.clone()),
+        browser_path: None,
     };
 
     let cancel = CancellationToken::new();
@@ -155,6 +156,7 @@ async fn e2e_parallel_capture_modal_and_zip() {
         optimize_png: false,
         concurrency: 1,
         output_dir: Some(modal_dir.clone()),
+        browser_path: None,
     };
     let modal_summary = capture_batch(
         modal_req,
@@ -200,6 +202,7 @@ async fn e2e_cancel_token_stops_batch() {
         optimize_png: false,
         concurrency: 2,
         output_dir: Some(out_dir.clone()),
+        browser_path: None,
     };
 
     let summary = capture_batch(req, Vec::new(), cancel, std::sync::Arc::new(|_| {}))

@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use tokio::sync::{Mutex, Semaphore};
 use tokio_util::sync::CancellationToken;
 
-use crate::browser::{default_runs_dir, discover_browser, BrowserProcess};
+use crate::browser::{default_runs_dir, resolve_browser, BrowserProcess};
 use crate::protocol::CdpConnection;
 use crate::CdpError;
 
@@ -699,7 +699,7 @@ pub async fn capture_batch(
     let total = jobs.len();
     let run_dir = make_run_dir(request.output_dir.as_deref())?;
 
-    let browser_bin = discover_browser().ok_or(CdpError::BrowserNotFound)?;
+    let browser_bin = resolve_browser(request.browser_path.as_deref()).ok_or(CdpError::BrowserNotFound)?;
     let browser = BrowserProcess::launch(&browser_bin, None).await?;
     let conn = CdpConnection::connect(&browser.ws_url).await?;
 

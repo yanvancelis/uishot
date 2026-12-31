@@ -1,3 +1,4 @@
+import PrintStudioFFI
 import SwiftUI
 
 struct AdvancedOptionsSheet: View {
@@ -77,12 +78,62 @@ struct AdvancedOptionsSheet: View {
                         }
                     }
 
-                    if let browser = vm.browserInfo {
-                        LabeledContent("Navegador") {
-                            Text(browser)
-                                .foregroundStyle(.secondary)
-                                .font(.system(size: 11.5))
-                                .lineLimit(2)
+                    LabeledContent("Navegador") {
+                        VStack(alignment: .trailing, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Picker(
+                                    "",
+                                    selection: Binding(
+                                        get: { vm.selectedBrowserPath },
+                                        set: { vm.selectBrowser(path: $0.isEmpty ? nil : $0) }
+                                    )
+                                ) {
+                                    Text("Automático").tag("")
+                                    ForEach(vm.availableBrowsers, id: \.path) { browser in
+                                        Text(browserDisplayName(browser)).tag(browser.path)
+                                    }
+                                }
+                                .labelsHidden()
+                                .frame(maxWidth: 230)
+
+                                Button {
+                                    vm.refreshBrowsers()
+                                } label: {
+                                    Image(systemName: "arrow.clockwise")
+                                }
+                                .buttonStyle(.borderless)
+                                .help("Atualizar lista de navegadores")
+                            }
+
+                            if vm.isDownloadingBrowser {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    if vm.browserDownloadFraction > 0 {
+                                        ProgressView(value: vm.browserDownloadFraction)
+                                            .frame(width: 230)
+                                    } else {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                    }
+                                    HStack {
+                                        Text(vm.browserDownloadPhase)
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        if !vm.browserDownloadDetail.isEmpty {
+                                            Text(vm.browserDownloadDetail)
+                                                .font(.system(size: 10.5).monospacedDigit())
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .frame(width: 230)
+                                }
+                            } else {
+                                Button("Baixar Chromium integrado…") {
+                                    vm.installManagedBrowser()
+                                }
+                                .controlSize(.small)
+                            }
                         }
                     }
                 }
@@ -90,6 +141,14 @@ struct AdvancedOptionsSheet: View {
             .formStyle(.grouped)
         }
         .padding(20)
-        .frame(width: 460, height: 470)
+        .frame(width: 480, height: 520)
+    }
+
+    private func browserDisplayName(_ browser: FfiBrowserInfo) -> String {
+        if let ver = browser.version, !ver.isEmpty {
+            let shortVer = ver.split(separator: " ").last.map(String.init) ?? ver
+            return "\(browser.name) (\(shortVer))"
+        }
+        return browser.name
     }
 }

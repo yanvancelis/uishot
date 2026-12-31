@@ -2,7 +2,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use ps_cdp::{capture_batch, discover_browser, probe_browser_version, LiveFrame, LiveSession};
+use ps_cdp::{
+    capture_batch, discover_all_browsers, discover_browser, download_chrome_for_testing,
+    probe_browser_version, BrowserBinary, DownloadProgress, LiveFrame, LiveSession,
+};
 use ps_core::{
     assert_capture_url, default_presets, normalize_url, resolve_custom_viewport, CaptureEvent,
     CaptureRequest, CustomPresetInput, OutputFormat, PrintScale, PrintTheme,
@@ -143,6 +146,21 @@ pub struct FfiLiveFrame {
     pub current_url: String,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiBrowserInfo {
+    pub name: String,
+    pub path: String,
+    pub source: String,
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiDownloadProgress {
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub phase: String,
+}
+
 #[uniffi::export(callback_interface)]
 pub trait CaptureEventListener: Send + Sync {
     fn on_event(&self, event: FfiCaptureEvent);
@@ -151,6 +169,21 @@ pub trait CaptureEventListener: Send + Sync {
 #[uniffi::export(callback_interface)]
 pub trait LiveFrameListener: Send + Sync {
     fn on_frame(&self, frame: FfiLiveFrame);
+}
+
+#[uniffi::export(callback_interface)]
+pub trait BrowserDownloadListener: Send + Sync {
+    fn on_progress(&self, progress: FfiDownloadProgress);
+}
+
+fn map_browser_info(bin: BrowserBinary) -> FfiBrowserInfo {
+    let version = probe_browser_version(&bin);
+    FfiBrowserInfo {
+        name: bin.name,
+        path: bin.path.to_string_lossy().to_string(),
+        source: bin.source.as_str().to_string(),
+        version,
+    }
 }
 
 fn map_event(event: CaptureEvent) -> FfiCaptureEvent {
@@ -226,7 +259,10 @@ fn map_event(event: CaptureEvent) -> FfiCaptureEvent {
     }
 }
 
-fn convert_request(req: &FfiCaptureRequest) -> Result<CaptureRequest, FfiError> {
+fn convert_request(
+    req: &FfiCaptureRequest,
+    preferred_browser: Option<PathBuf>,
+) -> Result<CaptureRequest, FfiError> {
     let normalized = normalize_url(&req.url);
     let url = assert_capture_url(&normalized, None)
         .map_err(|e| FfiError::Message { message: e.to_string() })?;
@@ -263,6 +299,7 @@ fn convert_request(req: &FfiCaptureRequest) -> Result<CaptureRequest, FfiError> 
         optimize_png: req.optimize_png,
         concurrency: req.concurrency.clamp(1, 6) as usize,
         output_dir: req.output_dir.as_deref().map(PathBuf::from),
+        browser_path: preferred_browser,
     })
 }
 
@@ -271,6 +308,7 @@ pub struct PrintStudioEngine {
     rt: Runtime,
     active_jobs: Arc<Mutex<HashMap<String, CancellationToken>>>,
     live_session: Arc<AsyncMutex<Option<Arc<LiveSession>>>>,
+    preferred_browser: Arc<Mutex<Option<PathBuf>>>,
 }
 
 #[uniffi::export]
@@ -287,6 +325,7 @@ impl PrintStudioEngine {
             rt,
             active_jobs: Arc::new(Mutex::new(HashMap::new())),
             live_session: Arc::new(AsyncMutex::new(None)),
+            preferred_browser: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -298,6 +337,44 @@ impl PrintStudioEngine {
         } else {
             Some(format!("{} ({})", bin.name, version))
         }
+    }
+
+    pub fn list_browsers(&self) -> Vec<FfiBrowserInfo> {
+        discover_all_browsers()
+            .into_iter()
+            .map(map_browser_info)
+            .collect()
+    }
+
+    pub fn set_preferred_browser(&self, path: Option<String>) {
+        let next = path
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from);
+        *self.preferred_browser.lock().unwrap() = next;
+    }
+
+    pub fn download_managed_browser(
+        &self,
+        listener: Box<dyn BrowserDownloadListener>,
+    ) -> Result<FfiBrowserInfo, FfiError> {
+        let listener: Arc<dyn BrowserDownloadListener> = Arc::from(listener);
+        self.rt.block_on(async move {
+            let on_progress: Arc<dyn Fn(DownloadProgress) + Send + Sync> =
+                Arc::new(move |p: DownloadProgress| {
+                    listener.on_progress(FfiDownloadProgress {
+                        downloaded_bytes: p.downloaded_bytes,
+                        total_bytes: p.total_bytes,
+                        phase: p.phase,
+                    });
+                });
+            let bin = download_chrome_for_testing(on_progress)
+                .await
+                .map_err(|e| FfiError::Message {
+                    message: e.to_string(),
+                })?;
+            Ok(map_browser_info(bin))
+        })
     }
 
     pub fn list_presets(&self) -> Vec<FfiPreset> {
@@ -345,8 +422,10 @@ impl PrintStudioEngine {
         let live_holder = Arc::clone(&self.live_session);
         let job_id_bg = job_id.clone();
 
+        let preferred = self.preferred_browser.lock().unwrap().clone();
+
         self.rt.spawn(async move {
-            let core_req = match convert_request(&request) {
+            let core_req = match convert_request(&request, preferred) {
                 Ok(r) => r,
                 Err(err) => {
                     listener.on_event(FfiCaptureEvent::Error {
@@ -401,6 +480,8 @@ impl PrintStudioEngine {
         let live_holder = Arc::clone(&self.live_session);
         let job_id_bg = job_id.clone();
 
+        let preferred = self.preferred_browser.lock().unwrap().clone();
+
         self.rt.spawn(async move {
             let maybe_live = live_holder.lock().await.clone();
             let Some(live) = maybe_live else {
@@ -411,7 +492,7 @@ impl PrintStudioEngine {
                 return;
             };
 
-            let core_req = match convert_request(&request) {
+            let core_req = match convert_request(&request, preferred) {
                 Ok(r) => r,
                 Err(err) => {
                     listener.on_event(FfiCaptureEvent::Error {
@@ -466,6 +547,7 @@ impl PrintStudioEngine {
         let parsed_theme = PrintTheme::parse(&theme).unwrap_or(PrintTheme::Dark);
         let listener: Arc<dyn LiveFrameListener> = Arc::from(frame_listener);
 
+        let preferred = self.preferred_browser.lock().unwrap().clone();
         let holder = Arc::clone(&self.live_session);
         self.rt.block_on(async move {
             let mut guard = holder.lock().await;
@@ -490,6 +572,7 @@ impl PrintStudioEngine {
                 height,
                 mobile,
                 parsed_theme,
+                preferred.as_deref(),
                 on_frame,
             )
             .await

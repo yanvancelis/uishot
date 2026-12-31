@@ -45,6 +45,49 @@ struct LivePreviewView: View {
                             .font(.system(size: 13))
                             .foregroundStyle(.secondary)
                     }
+                } else if vm.availableBrowsers.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "globe.badge.chevron.backward")
+                            .font(.system(size: 36, weight: .light))
+                            .foregroundStyle(.secondary.opacity(0.8))
+
+                        Text("Nenhum navegador Chromium encontrado")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.primary)
+
+                        Text("Instale Chrome, Edge ou Brave, ou baixe o Chromium integrado para começar.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 380)
+
+                        if vm.isDownloadingBrowser {
+                            VStack(spacing: 6) {
+                                if vm.browserDownloadFraction > 0 {
+                                    ProgressView(value: vm.browserDownloadFraction)
+                                        .frame(width: 260)
+                                } else {
+                                    ProgressView()
+                                        .controlSize(.regular)
+                                }
+                                Text(vm.browserDownloadDetail.isEmpty
+                                     ? vm.browserDownloadPhase
+                                     : "\(vm.browserDownloadPhase) \(vm.browserDownloadDetail)")
+                                    .font(.system(size: 11.5).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.top, 4)
+                        } else {
+                            Button("Baixar Chromium integrado") {
+                                vm.installManagedBrowser()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.regular)
+                            .padding(.top, 4)
+                        }
+                    }
+                    .multilineTextAlignment(.center)
+                    .padding(32)
                 } else {
                     VStack(spacing: 0) {
                         DevicesIllustration()

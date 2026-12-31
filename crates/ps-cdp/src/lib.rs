@@ -1,10 +1,18 @@
 pub mod batch;
 pub mod browser;
+pub mod download;
 pub mod live;
 pub mod protocol;
 
 pub use batch::capture_batch;
-pub use browser::{default_runs_dir, discover_browser, probe_browser_version, BrowserBinary};
+pub use browser::{
+    default_runs_dir, discover_all_browsers, discover_browser, probe_browser_version,
+    resolve_browser, BrowserBinary, BrowserSource,
+};
+pub use download::{
+    current_cft_platform, download_chrome_for_testing, find_managed_browser, managed_browser_dir,
+    DownloadProgress,
+};
 pub use live::{LiveFrame, LiveSession};
 
 #[derive(Debug, thiserror::Error)]
@@ -31,6 +39,8 @@ pub enum CdpError {
     Cancelled,
     #[error("Erro de IO: {0}")]
     Io(#[from] std::io::Error),
+    #[error("Falha ao baixar Chromium: {0}")]
+    Download(String),
     #[error("Erro interno: {0}")]
     Internal(String),
 }
