@@ -1,8 +1,9 @@
 use uishot_core::{
     assert_capture_url, build_jobs, default_presets, filename_for, find_preset, is_local_host,
     normalize_url, parse_cookie_header, resolve_custom_viewport, slug_from_url,
-    url_with_print_theme, CaptureRequest, CoreError, CustomPresetInput, OutputFormat, PrintScale,
-    PrintTheme,
+    url_with_print_theme, CaptureRequest, CoreError, CustomPresetInput, DiscoveredRoute,
+    OutputFormat, PrintScale, PrintTheme, normalize_route_url, parent_path_for, route_pattern,
+    sort_routes_hierarchically,
 };
 
 #[test]
@@ -201,4 +202,91 @@ fn build_jobs_preserves_css_viewport_for_window_capture() {
     assert!((jobs[0].device_scale_factor - 2.0).abs() < 1e-6);
     assert_eq!(jobs[0].exact_pixel_size, None);
     assert!(!jobs[0].preset.mobile);
+}
+
+#[test]
+fn route_normalization_filters_and_patterns() {
+    let base = url::Url::parse("https://app.example.com/dashboard").unwrap();
+
+    assert_eq!(
+        normalize_route_url(&base, "/settings/?utm_source=x&tab=plan#top"),
+        Some((
+            "https://app.example.com/settings?tab=plan".into(),
+            "/settings".into()
+        ))
+    );
+    assert_eq!(
+        normalize_route_url(&base, "/"),
+        Some(("https://app.example.com/".into(), "/".into()))
+    );
+    assert!(normalize_route_url(&base, "https://other.example.com/x").is_none());
+    assert!(normalize_route_url(&base, "/logout").is_none());
+    assert!(normalize_route_url(&base, "/users/sign-out").is_none());
+    assert!(normalize_route_url(&base, "/api/users").is_none());
+    assert!(normalize_route_url(&base, "/static/logo.png").is_none());
+    assert!(normalize_route_url(&base, "/users/[id]").is_none());
+    assert!(normalize_route_url(&base, "javascript:void(0)").is_none());
+
+    assert_eq!(route_pattern("/orders/12345"), Some("/orders/:id".into()));
+    assert_eq!(
+        route_pattern("/clients/550e8400-e29b-41d4-a716-446655440000/invoices"),
+        Some("/clients/:id/invoices".into())
+    );
+    assert_eq!(route_pattern("/dashboard/reports"), None);
+
+    assert_eq!(parent_path_for("/"), None);
+    assert_eq!(parent_path_for("/dashboard"), Some("/".into()));
+    assert_eq!(
+        parent_path_for("/dashboard/reports"),
+        Some("/dashboard".into())
+    );
+
+    let mut routes = vec![
+        DiscoveredRoute {
+            url: "https://app.example.com/settings".into(),
+            path: "/settings".into(),
+            parent_path: Some("/".into()),
+            title: "Settings".into(),
+            depth: 1,
+            source: "nav".into(),
+            pattern: None,
+            collapsed_count: 0,
+        },
+        DiscoveredRoute {
+            url: "https://app.example.com/dashboard/reports".into(),
+            path: "/dashboard/reports".into(),
+            parent_path: Some("/dashboard".into()),
+            title: "Reports".into(),
+            depth: 2,
+            source: "link".into(),
+            pattern: None,
+            collapsed_count: 0,
+        },
+        DiscoveredRoute {
+            url: "https://app.example.com/".into(),
+            path: "/".into(),
+            parent_path: None,
+            title: "Home".into(),
+            depth: 0,
+            source: "root".into(),
+            pattern: None,
+            collapsed_count: 0,
+        },
+        DiscoveredRoute {
+            url: "https://app.example.com/dashboard".into(),
+            path: "/dashboard".into(),
+            parent_path: Some("/".into()),
+            title: "Dashboard".into(),
+            depth: 1,
+            source: "nav".into(),
+            pattern: None,
+            collapsed_count: 0,
+        },
+    ];
+    sort_routes_hierarchically(&mut routes);
+    let paths: Vec<&str> = routes.iter().map(|r| r.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        vec!["/", "/dashboard", "/dashboard/reports", "/settings"]
+    );
 }

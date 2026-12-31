@@ -137,6 +137,9 @@ struct ContentView: View {
         .sheet(isPresented: $vm.showAdvancedSheet) {
             AdvancedOptionsSheet(vm: vm)
         }
+        .sheet(isPresented: $vm.showRouteCrawlSheet) {
+            RouteCrawlSheet(vm: vm)
+        }
     }
 }
 

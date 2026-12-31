@@ -3,12 +3,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use uishot_cdp::{
-    capture_batch, discover_all_browsers, discover_browser, download_chrome_for_testing,
-    probe_browser_version, BrowserBinary, DownloadProgress, LiveFrame, LiveSession,
+    capture_batch, discover_all_browsers, discover_browser, discover_routes,
+    download_chrome_for_testing, probe_browser_version, BrowserBinary, DownloadProgress,
+    LiveFrame, LiveSession,
 };
 use uishot_core::{
     assert_capture_url, default_presets, normalize_url, resolve_custom_viewport, CaptureEvent,
-    CaptureRequest, CustomPresetInput, OutputFormat, PrintScale, PrintTheme,
+    CaptureRequest, CustomPresetInput, DiscoveredRoute, OutputFormat, PrintScale, PrintTheme,
+    RouteCrawlEvent, RouteCrawlRequest,
 };
 use uishot_imaging::create_zip_from_files;
 use tokio::runtime::Runtime;
@@ -174,6 +176,93 @@ pub trait LiveFrameListener: Send + Sync {
 #[uniffi::export(callback_interface)]
 pub trait BrowserDownloadListener: Send + Sync {
     fn on_progress(&self, progress: FfiDownloadProgress);
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiRouteCrawlRequest {
+    pub url: String,
+    pub max_depth: u8,
+    pub max_routes: u32,
+    pub include_sitemap: bool,
+    pub cookie_header: Option<String>,
+    pub inherit_live_cookies: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiDiscoveredRoute {
+    pub url: String,
+    pub path: String,
+    pub parent_path: Option<String>,
+    pub title: String,
+    pub depth: u8,
+    pub source: String,
+    pub pattern: Option<String>,
+    pub collapsed_count: u32,
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum FfiRouteCrawlEvent {
+    Progress {
+        visited: u32,
+        discovered: u32,
+        current_path: String,
+    },
+    RouteFound {
+        route: FfiDiscoveredRoute,
+    },
+    Done {
+        routes: Vec<FfiDiscoveredRoute>,
+        elapsed_ms: u64,
+    },
+    Cancelled {
+        routes: Vec<FfiDiscoveredRoute>,
+    },
+    Error {
+        error: String,
+    },
+}
+
+#[uniffi::export(callback_interface)]
+pub trait RouteCrawlEventListener: Send + Sync {
+    fn on_event(&self, event: FfiRouteCrawlEvent);
+}
+
+fn map_route(r: DiscoveredRoute) -> FfiDiscoveredRoute {
+    FfiDiscoveredRoute {
+        url: r.url,
+        path: r.path,
+        parent_path: r.parent_path,
+        title: r.title,
+        depth: r.depth,
+        source: r.source,
+        pattern: r.pattern,
+        collapsed_count: r.collapsed_count,
+    }
+}
+
+fn map_crawl_event(evt: RouteCrawlEvent) -> FfiRouteCrawlEvent {
+    match evt {
+        RouteCrawlEvent::Progress {
+            visited,
+            discovered,
+            current_path,
+        } => FfiRouteCrawlEvent::Progress {
+            visited: visited as u32,
+            discovered: discovered as u32,
+            current_path,
+        },
+        RouteCrawlEvent::RouteFound { route } => FfiRouteCrawlEvent::RouteFound {
+            route: map_route(route),
+        },
+        RouteCrawlEvent::Done { routes, elapsed_ms } => FfiRouteCrawlEvent::Done {
+            routes: routes.into_iter().map(map_route).collect(),
+            elapsed_ms,
+        },
+        RouteCrawlEvent::Cancelled { routes } => FfiRouteCrawlEvent::Cancelled {
+            routes: routes.into_iter().map(map_route).collect(),
+        },
+        RouteCrawlEvent::Error { error } => FfiRouteCrawlEvent::Error { error },
+    }
 }
 
 fn map_browser_info(bin: BrowserBinary) -> FfiBrowserInfo {
@@ -521,6 +610,61 @@ impl UishotEngine {
         if let Some(tok) = self.active_jobs.lock().unwrap().get(&job_id) {
             tok.cancel();
         }
+    }
+
+    pub fn start_route_crawl(
+        &self,
+        request: FfiRouteCrawlRequest,
+        listener: Box<dyn RouteCrawlEventListener>,
+    ) -> String {
+        let job_id = uuid::Uuid::new_v4().to_string();
+        let cancel = CancellationToken::new();
+        {
+            self.active_jobs
+                .lock()
+                .unwrap()
+                .insert(job_id.clone(), cancel.clone());
+        }
+
+        let listener: Arc<dyn RouteCrawlEventListener> = Arc::from(listener);
+        let jobs = Arc::clone(&self.active_jobs);
+        let live_holder = Arc::clone(&self.live_session);
+        let preferred = self.preferred_browser.lock().unwrap().clone();
+        let job_id_bg = job_id.clone();
+
+        self.rt.spawn(async move {
+            let extra_cookies = if request.inherit_live_cookies {
+                let maybe_live = live_holder.lock().await.clone();
+                if let Some(live) = maybe_live {
+                    live.export_cookies().await
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            };
+
+            let core_req = RouteCrawlRequest {
+                url: request.url,
+                max_depth: request.max_depth,
+                max_routes: request.max_routes.clamp(1, 60) as usize,
+                include_sitemap: request.include_sitemap,
+                cookie_header: request.cookie_header,
+                browser_path: preferred,
+            };
+
+            let cb = {
+                let listener = Arc::clone(&listener);
+                Arc::new(move |evt: RouteCrawlEvent| {
+                    listener.on_event(map_crawl_event(evt));
+                })
+            };
+
+            let _ = discover_routes(core_req, extra_cookies, cancel, cb).await;
+            jobs.lock().unwrap().remove(&job_id_bg);
+        });
+
+        job_id
     }
 
     pub fn export_zip(&self, entries: Vec<FfiZipEntry>, dest_path: String) -> Result<u64, FfiError> {

@@ -3,12 +3,12 @@ use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
 use uishot_cdp::{
-    capture_batch, discover_all_browsers, download_chrome_for_testing, probe_browser_version,
-    DownloadProgress,
+    capture_batch, discover_all_browsers, discover_routes, download_chrome_for_testing,
+    probe_browser_version, DownloadProgress,
 };
 use uishot_core::{
     assert_capture_url, default_presets, normalize_url, CaptureEvent, CaptureRequest,
-    CustomPresetInput, OutputFormat, PrintScale, PrintTheme,
+    CustomPresetInput, OutputFormat, PrintScale, PrintTheme, RouteCrawlEvent, RouteCrawlRequest,
 };
 use uishot_imaging::create_zip_from_files;
 use tokio_util::sync::CancellationToken;
@@ -32,6 +32,23 @@ enum Commands {
     InstallBrowser,
     /// Lista os presets de resolução disponíveis
     Presets,
+    /// Mapeia rotas internas (index, pai, filho) de um site ou SPA
+    Map {
+        /// URL inicial (http/https)
+        url: String,
+        /// Profundidade máxima de navegação (1 a 3)
+        #[arg(long, default_value_t = 2)]
+        depth: u8,
+        /// Quantidade máxima de rotas descobertas (1 a 60)
+        #[arg(long, default_value_t = 20)]
+        max_routes: usize,
+        /// Header Cookie opcional para sites autenticados
+        #[arg(long)]
+        cookie: Option<String>,
+        /// Caminho explícito de um navegador Chromium
+        #[arg(long)]
+        browser: Option<PathBuf>,
+    },
     /// Captura uma URL em lote (resolução × tema × DPI)
     Capture {
         /// URL alvo (http/https)
@@ -165,6 +182,57 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     p.label,
                     mobile
                 );
+            }
+            Ok(())
+        }
+        Commands::Map {
+            url,
+            depth,
+            max_routes,
+            cookie,
+            browser,
+        } => {
+            let req = RouteCrawlRequest {
+                url,
+                max_depth: depth,
+                max_routes,
+                include_sitemap: true,
+                cookie_header: cookie,
+                browser_path: browser,
+            };
+            let cancel = CancellationToken::new();
+            let on_event: Arc<dyn Fn(RouteCrawlEvent) + Send + Sync> = Arc::new(|evt| match evt {
+                RouteCrawlEvent::Progress {
+                    visited,
+                    discovered,
+                    current_path,
+                } => {
+                    eprint!("\r  Visitando {current_path} ({visited} visitadas, {discovered} encontradas)   ");
+                }
+                RouteCrawlEvent::Done { elapsed_ms, .. } => {
+                    eprintln!("\r✓ Mapeamento concluído em {:.2}s                              ", elapsed_ms as f64 / 1000.0);
+                }
+                RouteCrawlEvent::Error { error } => {
+                    eprintln!("\nErro: {error}");
+                }
+                _ => {}
+            });
+
+            let routes = discover_routes(req, Vec::new(), cancel, on_event).await?;
+            println!("\n{} rota(s) encontrada(s):\n", routes.len());
+            for r in routes {
+                let indent = "  ".repeat(r.depth as usize);
+                let extra = if r.collapsed_count > 0 {
+                    format!(" (+{} similares)", r.collapsed_count)
+                } else {
+                    String::new()
+                };
+                let title = if r.title.is_empty() {
+                    String::new()
+                } else {
+                    format!("  ({})", r.title)
+                };
+                println!("{indent}{:<28} [{}]{extra}{title}", r.path, r.source);
             }
             Ok(())
         }

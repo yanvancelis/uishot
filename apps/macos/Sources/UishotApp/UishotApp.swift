@@ -112,6 +112,11 @@ struct UishotApp: App {
                 .keyboardShortcut(".", modifiers: [.command])
                 .disabled(!vm.isBusy)
 
+                Button("Captura de Menus em Lote…") {
+                    vm.openRouteCrawlSheet()
+                }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+
                 Divider()
 
                 Button {

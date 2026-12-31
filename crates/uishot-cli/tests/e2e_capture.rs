@@ -1,8 +1,11 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use uishot_cdp::{capture_batch, discover_browser};
-use uishot_core::{CaptureEvent, CaptureRequest, CustomPresetInput, OutputFormat, PrintScale, PrintTheme};
+use uishot_cdp::{capture_batch, discover_browser, discover_routes};
+use uishot_core::{
+    CaptureEvent, CaptureRequest, CustomPresetInput, OutputFormat, PrintScale, PrintTheme,
+    RouteCrawlEvent, RouteCrawlRequest,
+};
 use uishot_imaging::{create_zip_from_files, read_png_dimensions};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -211,4 +214,91 @@ async fn e2e_cancel_token_stops_batch() {
     assert!(summary.cancelled);
     assert!(summary.shots.len() < 6);
     let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+async fn start_spa_crawl_server() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req_str = String::from_utf8_lossy(&buf[..n]);
+                let path = req_str
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/");
+
+                let (status, content_type, body) = match path {
+                    "/" => (
+                        "200 OK",
+                        "text/html; charset=utf-8",
+                        r#"<!doctype html><html><head><title>Início</title></head><body>
+                        <nav><a href="/dashboard">Dashboard</a><a href="/clientes/101">Cliente A</a><a href="/clientes/202">Cliente B</a><a href="/logout">Sair</a></nav>
+                        <a href="https://external.example.com/nope">Externo</a>
+                        </body></html>"#,
+                    ),
+                    "/dashboard" => (
+                        "200 OK",
+                        "text/html; charset=utf-8",
+                        r#"<!doctype html><html><head><title>Dashboard</title></head><body>
+                        <aside><a href="/dashboard/relatorios">Relatórios</a></aside>
+                        </body></html>"#,
+                    ),
+                    "/dashboard/relatorios" => (
+                        "200 OK",
+                        "text/html; charset=utf-8",
+                        r#"<!doctype html><html><head><title>Relatórios</title></head><body><h1>Relatórios</h1></body></html>"#,
+                    ),
+                    "/clientes/101" | "/clientes/202" => (
+                        "200 OK",
+                        "text/html; charset=utf-8",
+                        r#"<!doctype html><html><head><title>Cliente</title></head><body><h1>Detalhe</h1></body></html>"#,
+                    ),
+                    _ => ("404 Not Found", "text/plain; charset=utf-8", "not found"),
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    format!("http://{addr}/")
+}
+
+#[tokio::test]
+async fn e2e_route_crawl_discovers_hierarchy_and_filters() {
+    if discover_browser().is_none() {
+        return;
+    }
+
+    let url = start_spa_crawl_server().await;
+    let req = RouteCrawlRequest {
+        url,
+        max_depth: 2,
+        max_routes: 20,
+        include_sitemap: false,
+        cookie_header: None,
+        browser_path: None,
+    };
+
+    let routes = discover_routes(
+        req,
+        Vec::new(),
+        CancellationToken::new(),
+        std::sync::Arc::new(|_evt: RouteCrawlEvent| {}),
+    )
+    .await
+    .expect("mapeamento de rotas deve funcionar");
+
+    let paths: Vec<&str> = routes.iter().map(|r| r.path.as_str()).collect();
+    assert_eq!(paths, vec!["/", "/clientes/101", "/dashboard", "/dashboard/relatorios"]);
+    let cliente = routes.iter().find(|r| r.path == "/clientes/101").unwrap();
+    assert_eq!(cliente.pattern.as_deref(), Some("/clientes/:id"));
+    assert_eq!(cliente.collapsed_count, 1);
+    assert!(!paths.contains(&"/logout"));
 }

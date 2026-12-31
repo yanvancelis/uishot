@@ -1,6 +1,7 @@
 pub mod cookies;
 pub mod models;
 pub mod presets;
+pub mod routes;
 pub mod url_gate;
 
 pub use cookies::{parse_cookie_header, CookieInput};
@@ -11,6 +12,10 @@ pub use models::{
 pub use presets::{
     build_jobs, default_presets, find_preset, resolve_custom_viewport, OutputFormat, Preset,
     PresetGroup, PrintScale, PrintTheme, ResolvedCustomViewport,
+};
+pub use routes::{
+    normalize_route_url, parent_path_for, route_pattern, sort_routes_hierarchically,
+    DiscoveredRoute, RouteCrawlEvent, RouteCrawlRequest,
 };
 pub use url_gate::{
     assert_capture_url, filename_for, is_local_host, normalize_url, slug_from_url,

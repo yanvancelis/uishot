@@ -102,6 +102,16 @@ private final class BrowserDownloadBridge: BrowserDownloadListener, @unchecked S
     }
 }
 
+private final class RouteCrawlCallbackBridge: RouteCrawlEventListener, @unchecked Sendable {
+    private let handler: (FfiRouteCrawlEvent) -> Void
+    init(_ handler: @escaping (FfiRouteCrawlEvent) -> Void) {
+        self.handler = handler
+    }
+    func onEvent(event: FfiRouteCrawlEvent) {
+        handler(event)
+    }
+}
+
 @Observable
 @MainActor
 final class StudioViewModel {
@@ -196,7 +206,23 @@ final class StudioViewModel {
 
     var showCapturesOverlay: Bool = false
     var showAdvancedSheet: Bool = false
+    var showRouteCrawlSheet: Bool = false
     var savedAllFeedback: Bool = false
+
+    var crawlUrlText: String = ""
+    var crawlMaxDepth: UInt8 = 2
+    var crawlMaxRoutes: Int = 20
+    var isCrawlingRoutes: Bool = false
+    var crawlStatusText: String = ""
+    var crawlError: String?
+    var discoveredRoutes: [FfiDiscoveredRoute] = []
+    var selectedRouteUrls: Set<String> = []
+    private var activeCrawlJobId: String?
+
+    private var pendingRouteQueue: [String] = []
+    private var multiRouteTotalJobs: Int = 0
+    private var multiRouteCompletedBase: Int = 0
+    private var isMultiRouteCapture: Bool = false
     var lastCapturedUrl: String = ""
     var capturedUrls: [String] = []
     var hasUnsavedShots: Bool = false
@@ -904,9 +930,199 @@ final class StudioViewModel {
     }
 
     func cancelCapture() {
+        pendingRouteQueue.removeAll()
+        isMultiRouteCapture = false
         guard let jobId = activeJobId else { return }
         engine.cancelBatch(jobId: jobId)
         statusText = "Cancelando…"
+    }
+
+    func openRouteCrawlSheet() {
+        let current = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !current.isEmpty {
+            crawlUrlText = current
+        }
+        crawlError = nil
+        showRouteCrawlSheet = true
+    }
+
+    func startRouteCrawl() {
+        let rawUrl = crawlUrlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawUrl.isEmpty, !isCrawlingRoutes else { return }
+        crawlError = nil
+        discoveredRoutes = []
+        selectedRouteUrls = []
+        isCrawlingRoutes = true
+        crawlStatusText = "Iniciando mapeamento…"
+
+        let req = FfiRouteCrawlRequest(
+            url: rawUrl,
+            maxDepth: crawlMaxDepth,
+            maxRoutes: UInt32(max(1, min(60, crawlMaxRoutes))),
+            includeSitemap: true,
+            cookieHeader: cookieHeader.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? nil : cookieHeader.trimmingCharacters(in: .whitespacesAndNewlines),
+            inheritLiveCookies: isLiveActive
+        )
+
+        let bridge = RouteCrawlCallbackBridge { [weak self] event in
+            Task { @MainActor [weak self] in
+                self?.handleRouteCrawlEvent(event)
+            }
+        }
+
+        activeCrawlJobId = engine.startRouteCrawl(request: req, listener: bridge)
+    }
+
+    func cancelRouteCrawl() {
+        guard let jobId = activeCrawlJobId else { return }
+        engine.cancelBatch(jobId: jobId)
+        crawlStatusText = "Cancelando mapeamento…"
+    }
+
+    private func handleRouteCrawlEvent(_ event: FfiRouteCrawlEvent) {
+        switch event {
+        case .progress(let visited, let discovered, let currentPath):
+            crawlStatusText = "Visitando \(currentPath) (\(visited) visitadas, \(discovered) encontradas)"
+        case .routeFound(let route):
+            if !discoveredRoutes.contains(where: { $0.url == route.url }) {
+                discoveredRoutes.append(route)
+                selectedRouteUrls.insert(route.url)
+            }
+        case .done(let routes, let elapsedMs):
+            isCrawlingRoutes = false
+            activeCrawlJobId = nil
+            discoveredRoutes = routes
+            selectedRouteUrls = Set(routes.map(\.url))
+            crawlStatusText = String(format: "%d rota(s) encontrada(s) em %.1fs", routes.count, Double(elapsedMs) / 1000.0)
+        case .cancelled(let routes):
+            isCrawlingRoutes = false
+            activeCrawlJobId = nil
+            discoveredRoutes = routes
+            selectedRouteUrls = Set(routes.map(\.url))
+            crawlStatusText = "Mapeamento cancelado (\(routes.count) rotas)"
+        case .error(let error):
+            isCrawlingRoutes = false
+            activeCrawlJobId = nil
+            crawlError = error
+            crawlStatusText = ""
+        }
+    }
+
+    func toggleRouteSelection(_ url: String) {
+        if selectedRouteUrls.contains(url) {
+            selectedRouteUrls.remove(url)
+        } else {
+            selectedRouteUrls.insert(url)
+        }
+    }
+
+    func selectAllRoutes() {
+        selectedRouteUrls = Set(discoveredRoutes.map(\.url))
+    }
+
+    func selectMenuRoutesOnly() {
+        selectedRouteUrls = Set(
+            discoveredRoutes
+                .filter { $0.source == "root" || $0.source == "nav" }
+                .map(\.url)
+        )
+    }
+
+    func deselectAllRoutes() {
+        selectedRouteUrls.removeAll()
+    }
+
+    func startMultiRouteCapture() {
+        let queue = discoveredRoutes
+            .map(\.url)
+            .filter { selectedRouteUrls.contains($0) }
+        guard !queue.isEmpty, jobCount > 0, !isBusy else { return }
+
+        pendingRouteQueue = queue
+        isMultiRouteCapture = true
+        multiRouteTotalJobs = queue.count * jobCount
+        multiRouteCompletedBase = 0
+        errorMessage = nil
+        savedAllFeedback = false
+        isBusy = true
+        progressDone = 0
+        progressTotal = multiRouteTotalJobs
+        startNextQueuedRoute()
+    }
+
+    private func startNextQueuedRoute() {
+        guard !pendingRouteQueue.isEmpty else {
+            isBusy = false
+            isMultiRouteCapture = false
+            activeJobId = nil
+            statusText = "\(multiRouteCompletedBase) print(s) concluídos em lote"
+            return
+        }
+
+        let targetUrl = pendingRouteQueue.removeFirst()
+        lastCapturedUrl = targetUrl
+        if !capturedUrls.contains(targetUrl) {
+            capturedUrls.append(targetUrl)
+        }
+
+        let runDir = makeRunDirectory(for: targetUrl)
+        lastRunDirectory = runDir
+        let orderedPresetIds = presets
+            .map(\.id)
+            .filter { selectedPresetIds.contains($0) }
+        let orderedThemes = ["light", "dark"].filter { selectedThemes.contains($0) }
+
+        var customList: [FfiCustomPreset] = []
+        if windowDeviceEnabled {
+            customList.append(
+                FfiCustomPreset(
+                    id: "window",
+                    label: "Janela",
+                    targetWidth: UInt32(max(280, Int(windowViewportSize.width.rounded()))),
+                    targetHeight: UInt32(max(240, Int(windowViewportSize.height.rounded()))),
+                    preserveCssViewport: true
+                )
+            )
+        }
+        if customEnabled {
+            customList.append(
+                FfiCustomPreset(
+                    id: "custom",
+                    label: "Personalizado",
+                    targetWidth: UInt32(max(240, min(7680, customWidth))),
+                    targetHeight: UInt32(max(240, min(7680, customHeight))),
+                    preserveCssViewport: false
+                )
+            )
+        }
+
+        let req = FfiCaptureRequest(
+            url: targetUrl,
+            presetIds: orderedPresetIds,
+            customPresets: customList,
+            themes: orderedThemes,
+            scale: scale,
+            waitMs: 400,
+            fullPage: fullPage,
+            openSelector: nil,
+            cookieHeader: cookieHeader.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? nil : cookieHeader.trimmingCharacters(in: .whitespacesAndNewlines),
+            format: format,
+            optimizePng: optimizePng,
+            concurrency: UInt32(concurrency),
+            outputDir: runDir?.path,
+            inheritLiveCookies: isLiveActive
+        )
+
+        let listener = CaptureCallbackBridge { [weak self] event in
+            Task { @MainActor [weak self] in
+                self?.handleCaptureEvent(event)
+            }
+        }
+
+        statusText = targetUrl
+        activeJobId = engine.startBatch(request: req, listener: listener)
     }
 
     func removeShot(_ shot: StudioShot) {
@@ -944,16 +1160,30 @@ final class StudioViewModel {
     private func handleCaptureEvent(_ event: FfiCaptureEvent) {
         switch event {
         case .start(let total, let engineName):
-            progressTotal = Int(total)
-            progressDone = 0
+            if isMultiRouteCapture {
+                progressTotal = multiRouteTotalJobs
+            } else {
+                progressTotal = Int(total)
+                progressDone = 0
+            }
             statusText = engineName
         case .progress(_, let total, let done, _, _, let label):
-            progressTotal = Int(total)
-            progressDone = Int(done)
+            if isMultiRouteCapture {
+                progressTotal = multiRouteTotalJobs
+                progressDone = multiRouteCompletedBase + Int(done)
+            } else {
+                progressTotal = Int(total)
+                progressDone = Int(done)
+            }
             statusText = label
         case .shot(_, let total, let done, _, _, let label, let shot):
-            progressTotal = Int(total)
-            progressDone = Int(done)
+            if isMultiRouteCapture {
+                progressTotal = multiRouteTotalJobs
+                progressDone = multiRouteCompletedBase + Int(done)
+            } else {
+                progressTotal = Int(total)
+                progressDone = Int(done)
+            }
             statusText = label
             hasUnsavedShots = true
             savedAllFeedback = false
@@ -975,18 +1205,37 @@ final class StudioViewModel {
                 )
             )
         case .done(_, let done, let elapsedMs, _, let outputDir):
-            isBusy = false
             activeJobId = nil
-            progressDone = Int(done)
             if !outputDir.isEmpty {
                 lastRunDirectory = URL(fileURLWithPath: outputDir, isDirectory: true)
             }
-            statusText = String(format: "%d print(s) em %.2fs", done, Double(elapsedMs) / 1000.0)
+            if isMultiRouteCapture {
+                multiRouteCompletedBase += Int(done)
+                progressDone = multiRouteCompletedBase
+                if !pendingRouteQueue.isEmpty {
+                    startNextQueuedRoute()
+                    return
+                }
+                isBusy = false
+                isMultiRouteCapture = false
+                statusText = "\(multiRouteCompletedBase) print(s) concluídos em lote"
+            } else {
+                isBusy = false
+                progressDone = Int(done)
+                statusText = String(format: "%d print(s) em %.2fs", done, Double(elapsedMs) / 1000.0)
+            }
         case .cancelled(let done, let total):
+            let wasMulti = isMultiRouteCapture
+            let doneCount = wasMulti ? multiRouteCompletedBase + Int(done) : Int(done)
+            let totalCount = wasMulti ? multiRouteTotalJobs : Int(total)
+            pendingRouteQueue.removeAll()
+            isMultiRouteCapture = false
             isBusy = false
             activeJobId = nil
-            statusText = "Cancelado (\(done)/\(total))"
+            statusText = "Cancelado (\(doneCount)/\(totalCount))"
         case .error(let error):
+            pendingRouteQueue.removeAll()
+            isMultiRouteCapture = false
             isBusy = false
             activeJobId = nil
             errorMessage = error
