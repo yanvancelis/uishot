@@ -140,6 +140,7 @@ struct ContentView: View {
         .sheet(isPresented: $vm.showRouteCrawlSheet) {
             RouteCrawlSheet(vm: vm)
         }
+        .tint(.uishotBrand)
     }
 }
 
@@ -235,7 +236,7 @@ private struct SafariAddressField: View {
         .overlay(
             Capsule(style: .continuous)
                 .strokeBorder(
-                    isEditing ? Color.accentColor.opacity(0.8) : Color.clear,
+                    isEditing ? Color.uishotAccent.opacity(0.85) : Color.clear,
                     lineWidth: 2
                 )
         )

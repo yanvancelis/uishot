@@ -202,6 +202,7 @@ struct RouteCrawlSheet: View {
         }
         .padding(20)
         .frame(width: 660, height: 540)
+        .tint(.uishotBrand)
     }
 }
 
@@ -222,7 +223,7 @@ private struct RouteRowView: View {
 
     private var sourceTint: Color {
         switch route.source {
-        case "root": return .accentColor
+        case "root": return .uishotAccent
         case "nav": return .green
         case "framework": return .purple
         case "sitemap": return .orange
@@ -235,7 +236,7 @@ private struct RouteRowView: View {
             HStack(spacing: 8) {
                 Image(systemName: isSelected ? "checkmark.square.fill" : "square")
                     .font(.system(size: 13))
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(isSelected ? Color.uishotAccent : Color.secondary)
 
                 if route.depth > 0 {
                     Color.clear

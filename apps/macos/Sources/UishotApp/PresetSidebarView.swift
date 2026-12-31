@@ -196,7 +196,7 @@ struct PresetSidebarView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .font(.system(size: 10.5))
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(Color.uishotAccent)
                             }
                             .padding(.horizontal, 8)
                             .padding(.bottom, 4)
@@ -242,7 +242,7 @@ struct PresetSidebarView: View {
                     } label: {
                         Text("\(vm.shots.count) na sessão · Ver capturas")
                             .font(.system(size: 11))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(Color.uishotAccent)
                             .lineLimit(1)
                     }
                     .buttonStyle(.plain)
@@ -317,7 +317,7 @@ private struct ScaleSegmentedControl: View {
                         .background {
                             if isSelected {
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Color.accentColor)
+                                    .fill(Color.uishotBrand)
                                     .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
                                     .matchedGeometryEffect(id: "scaleActive", in: activeNamespace)
                             }
@@ -351,7 +351,7 @@ private struct SidebarCheckRow: View {
             HStack(spacing: 9) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(isChecked ? Color.accentColor : Color.clear)
+                        .fill(isChecked ? Color.uishotBrand : Color.clear)
                         .frame(width: 14, height: 14)
                         .overlay(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
@@ -370,7 +370,7 @@ private struct SidebarCheckRow: View {
 
                 Image(systemName: icon)
                     .font(.system(size: 13))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Color.uishotAccent)
                     .frame(width: 16)
 
                 Text(title)

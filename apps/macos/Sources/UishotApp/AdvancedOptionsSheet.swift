@@ -237,6 +237,7 @@ struct AdvancedOptionsSheet: View {
         }
         .padding(20)
         .frame(width: 480, height: 610)
+        .tint(.uishotBrand)
     }
 
     private func browserDisplayName(_ browser: FfiBrowserInfo) -> String {

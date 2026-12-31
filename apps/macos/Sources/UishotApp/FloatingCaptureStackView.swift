@@ -43,7 +43,7 @@ struct FloatingCaptureStackView: View {
                         Circle()
                             .trim(from: 0, to: max(0.08, vm.progressFraction))
                             .stroke(
-                                Color.accentColor,
+                                Color.uishotBrand,
                                 style: StrokeStyle(lineWidth: 3, lineCap: .round)
                             )
                             .rotationEffect(.degrees(-90))
@@ -60,7 +60,7 @@ struct FloatingCaptureStackView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6)
                     .frame(minWidth: 22, minHeight: 22)
-                    .background(Capsule().fill(Color.accentColor))
+                    .background(Capsule().fill(Color.uishotBrand))
                     .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     .offset(x: 8, y: -8)
