@@ -19,7 +19,8 @@ uishot/
 │   └── macos/                 # App nativo macOS (SwiftUI + AppKit + Quick Look + Drag & Drop)
 └── scripts/
     ├── gen-swift-bindings.sh  # Gera bindings Swift a partir de uishot-ffi
-    └── build-macos-app.sh     # Compila e monta dist/uishot.app (macOS 14+)
+    ├── build-macos-app.sh     # Compila, assina e monta dist/uishot.app (macOS 14+)
+    └── install.sh             # Instala a release mais recente em /Applications sem quarentena
 ```
 
 ### Destaques técnicos
@@ -40,6 +41,27 @@ uishot/
 - **Rust** (`rustup`, toolchain `stable`)
 - **macOS 14+**: Swift 6 / Command Line Tools (não exige Xcode completo)
 - **Navegador Chromium** (Google Chrome, Microsoft Edge, Brave, Arc, Vivaldi, Opera, Chromium) **ou** download integrado via `uishot install-browser` / botão **Baixar Chromium integrado…** na UI (também aceita `UISHOT_CHROME=/caminho/para/bin`).
+
+## Instalação rápida (macOS Apple Silicon)
+
+Enquanto a build ainda não possui assinatura **Developer ID** e notarização da Apple, downloads feitos pelo Safari recebem o atributo `com.apple.quarantine` (o Gatekeeper exibe aviso de app "danificado").
+
+**Recomendado (sem quarentena, via `gh` em repo privado ou `curl` quando público):**
+
+```bash
+# A partir do repositório local (funciona com gh autenticado em repo privado)
+./scripts/install.sh
+
+# Quando o repositório estiver público:
+curl -fsSL https://raw.githubusercontent.com/yanvancelis/uishot/main/scripts/install.sh | bash
+```
+
+**Se baixar o `.zip` manualmente pelo Safari:**
+
+```bash
+xattr -cr ~/Downloads/uishot.app
+open ~/Downloads/uishot.app
+```
 
 ## Uso — CLI (`uishot`)
 
@@ -101,7 +123,7 @@ Os testes E2E em `crates/uishot-cli/tests/e2e_capture.rs` sobem um servidor HTTP
 
 ## Métricas medidas (macOS arm64)
 
-| Métrica | Electron + Next.js (anterior) | Rust + SwiftUI nativo (v0.1.0) |
+| Métrica | Electron + Next.js (anterior) | Rust + SwiftUI nativo (v0.2.0) |
 |---|---|---|
 | Bundle `uishot.app` | 872 MB (DMG 305 MB) | **~11 MB** (link estático `libuishot_ffi.a` com TLS + downloader) |
 | Binário CLI `uishot` (release) | — | **~8 MB** (standalone com TLS + downloader) |
