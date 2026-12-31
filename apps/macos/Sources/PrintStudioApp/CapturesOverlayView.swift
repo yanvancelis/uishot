@@ -5,111 +5,104 @@ struct CapturesOverlayView: View {
     @Bindable var vm: StudioViewModel
 
     private let columns = [
-        GridItem(.adaptive(minimum: 220, maximum: 340), spacing: 24, alignment: .bottom)
+        GridItem(.adaptive(minimum: 220, maximum: 340), spacing: 28, alignment: .bottom)
     ]
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.32)
-                .background(.ultraThinMaterial)
+            // Fundo fullscreen translúcido escurecido sobre todo o app
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color.black.opacity(0.45))
                 .ignoresSafeArea()
+                .contentShape(Rectangle())
                 .onTapGesture {
                     closeOverlay()
                 }
 
-            GeometryReader { geo in
-                VStack(spacing: 0) {
-                    // Header
-                    HStack(spacing: 10) {
-                        Text("\(vm.shots.count) \(vm.shots.count == 1 ? "captura" : "capturas")")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(.primary)
+            VStack(spacing: 0) {
+                // Header fixo no topo do overlay
+                HStack(spacing: 10) {
+                    Text("\(vm.shots.count) \(vm.shots.count == 1 ? "captura" : "capturas")")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
 
-                        if !vm.lastCapturedUrl.isEmpty {
-                            Text("· \(vm.lastCapturedUrl)")
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
+                    if !vm.lastCapturedUrl.isEmpty {
+                        Text("· \(vm.lastCapturedUrl)")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.white.opacity(0.68))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
 
-                        Spacer(minLength: 12)
+                    Spacer(minLength: 12)
 
-                        Button {
-                            vm.openOutputFolder()
-                        } label: {
-                            Label("Mostrar no Finder", systemImage: "folder")
-                                .font(.system(size: 12.5, weight: .medium))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.regular)
-
-                        Button {
-                            vm.exportAllZip()
-                        } label: {
-                            Label(
-                                vm.savedAllFeedback ? "Salvas ✓" : "Salvar todas",
-                                systemImage: vm.savedAllFeedback ? "checkmark" : "arrow.down.to.line"
-                            )
+                    Button {
+                        vm.openOutputFolder()
+                    } label: {
+                        Label("Mostrar no Finder", systemImage: "folder")
                             .font(.system(size: 12.5, weight: .medium))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.regular)
-                        .disabled(vm.shots.isEmpty)
+                            .padding(.horizontal, 4)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
 
-                        Button {
-                            closeOverlay()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 28, height: 28)
-                                .background(Circle().fill(Color.primary.opacity(0.08)))
-                        }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(.escape, modifiers: [])
-                        .help("Fechar (Esc)")
+                    Button {
+                        vm.exportAllZip()
+                    } label: {
+                        Label(
+                            vm.savedAllFeedback ? "Salvas ✓" : "Salvar todas",
+                            systemImage: vm.savedAllFeedback ? "checkmark" : "arrow.down.to.line"
+                        )
+                        .font(.system(size: 12.5, weight: .medium))
+                        .padding(.horizontal, 4)
                     }
-                    .padding(.horizontal, 18)
-                    .frame(height: 52)
-                    .background(.bar)
-                    .overlay(alignment: .bottom) {
-                        Divider()
-                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+                    .disabled(vm.shots.isEmpty)
 
-                    // Grid
-                    if vm.shots.isEmpty {
-                        VStack(spacing: 10) {
-                            ProgressView()
-                            Text("Capturando páginas…")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color(nsColor: .underPageBackgroundColor))
-                    } else {
-                        ScrollView {
-                            LazyVGrid(columns: columns, alignment: .center, spacing: 28) {
-                                ForEach(vm.shots) { shot in
-                                    ShotPreviewCard(shot: shot, vm: vm)
-                                }
-                            }
-                            .padding(24)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color(nsColor: .underPageBackgroundColor))
+                    Button {
+                        closeOverlay()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(Color.white.opacity(0.14)))
                     }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.escape, modifiers: [])
+                    .help("Fechar (Esc)")
                 }
-                .frame(width: geo.size.width * 0.88, height: geo.size.height * 0.86)
-                .background(Color(nsColor: .windowBackgroundColor))
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
-                )
-                .shadow(color: .black.opacity(0.35), radius: 36, y: 14)
-                .frame(width: geo.size.width, height: geo.size.height)
+                .padding(.horizontal, 24)
+                .frame(height: 52)
+
+                Divider()
+                    .overlay(Color.white.opacity(0.12))
+
+                // Prints apresentados diretamente sobre o overlay com scroll vertical
+                if vm.shots.isEmpty {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("Capturando páginas…")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.white.opacity(0.75))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView(.vertical) {
+                        LazyVGrid(columns: columns, alignment: .center, spacing: 32) {
+                            ForEach(vm.shots) { shot in
+                                ShotPreviewCard(shot: shot, vm: vm)
+                            }
+                        }
+                        .padding(.horizontal, 36)
+                        .padding(.vertical, 28)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
+            .environment(\.colorScheme, .dark)
         }
     }
 
@@ -155,16 +148,27 @@ private struct ShotPreviewCard: View {
     private var frameMaxWidth: CGFloat {
         switch shot.presetId {
         case "mobile-app", "mobile-app-large", "ig-story":
-            return 108
+            return 112
         case "tablet-app", "ig-portrait":
-            return 162
+            return 168
         case "custom", "window":
             let r = CGFloat(shot.pixelWidth) / CGFloat(max(1, shot.pixelHeight))
-            if r < 0.72 { return 118 }
-            if r <= 1.15 { return 180 }
-            return 280
+            if r < 0.72 { return 122 }
+            if r <= 1.15 { return 184 }
+            return 290
         default:
-            return 280
+            return 290
+        }
+    }
+
+    private var cardTitle: String {
+        switch shot.presetId {
+        case "custom":
+            return "Personalizado · \(String(shot.pixelWidth))×\(String(shot.pixelHeight))"
+        case "window":
+            return "Janela · \(String(shot.cssWidth))×\(String(shot.cssHeight))"
+        default:
+            return "\(vm.deviceLabel(for: shot.presetId)) · \(String(shot.cssWidth))"
         }
     }
 
@@ -188,9 +192,9 @@ private struct ShotPreviewCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: frameCornerRadius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: frameCornerRadius, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
                 )
-                .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
+                .shadow(color: .black.opacity(0.32), radius: 18, y: 8)
                 .onTapGesture {
                     vm.quickLookURL = shot.fileURL
                 }
@@ -203,7 +207,7 @@ private struct ShotPreviewCard: View {
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 26, height: 26)
-                            .background(Circle().fill(Color.black.opacity(0.6)))
+                            .background(Circle().fill(Color.black.opacity(0.65)))
                     }
                     .buttonStyle(.plain)
                     .padding(8)
@@ -225,19 +229,13 @@ private struct ShotPreviewCard: View {
             }
 
             VStack(spacing: 2) {
-                Text(
-                    shot.presetId == "custom"
-                        ? "Personalizado · \(shot.pixelWidth)×\(shot.pixelHeight)"
-                        : shot.presetId == "window"
-                            ? "Janela · \(shot.cssWidth)×\(shot.cssHeight)"
-                            : "\(vm.deviceLabel(for: shot.presetId)) · \(shot.cssWidth)"
-                )
+                Text(cardTitle)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(.white)
                     .monospacedDigit()
                 Text("\(shot.displayTheme) · \(shot.scale)x · \(shot.formattedSize)")
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.white.opacity(0.68))
                     .monospacedDigit()
             }
             .multilineTextAlignment(.center)
