@@ -193,6 +193,8 @@ final class StudioViewModel {
     var previewCssSize: CGSize = CGSize(width: 920, height: 680)
     var isLiveActive: Bool = false
     var isOpeningLive: Bool = false
+    var isEditingAddress: Bool = false
+    private var lastObservedLiveUrl: String = ""
 
     var isBusy: Bool = false
     var progressDone: Int = 0
@@ -707,6 +709,7 @@ final class StudioViewModel {
             .trimmingCharacters(in: .whitespacesAndNewlines),
             !raw.isEmpty
         else { return }
+        isEditingAddress = false
         urlText = raw
         loadUrlInPreview()
     }
@@ -717,16 +720,32 @@ final class StudioViewModel {
         errorMessage = nil
 
         if isLiveActive {
-            do {
-                try engine.liveNavigate(url: raw)
-                return
-            } catch {
-                // Sessão anterior caiu — reabre automaticamente abaixo.
-                isLiveActive = false
-                engine.liveClose()
+            statusText = "Carregando…"
+            let engineRef = self.engine
+            Task.detached { [weak self] in
+                do {
+                    try engineRef.liveNavigate(url: raw)
+                    await MainActor.run { [weak self] in
+                        self?.lastObservedLiveUrl = raw
+                        self?.statusText = ""
+                    }
+                } catch {
+                    engineRef.liveClose()
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        self.isLiveActive = false
+                        self.lastObservedLiveUrl = ""
+                        self.openLiveSession(url: raw)
+                    }
+                }
             }
+            return
         }
 
+        openLiveSession(url: raw)
+    }
+
+    private func openLiveSession(url raw: String) {
         if selectedBrowserPath.isEmpty && !hasManagedBrowser && !autoDownloadFailed {
             pendingPreviewAfterDownload = true
             if !isDownloadingBrowser {
@@ -759,6 +778,7 @@ final class StudioViewModel {
         previewCssSize = CGSize(width: Int(openWidth), height: Int(openHeight))
         let theme = previewTheme
         isOpeningLive = true
+        lastObservedLiveUrl = raw
         statusText = "Abrindo preview…"
 
         let bridge = FrameCallbackBridge { [weak self] frame in
@@ -773,8 +793,13 @@ final class StudioViewModel {
                 guard let self else { return }
                 self.previewImage = cgImage
                 self.previewCssSize = CGSize(width: w, height: h)
-                if !currentUrl.isEmpty, currentUrl != "about:blank", self.urlText != currentUrl {
-                    self.urlText = currentUrl
+                if !currentUrl.isEmpty,
+                   currentUrl != "about:blank",
+                   currentUrl != self.lastObservedLiveUrl {
+                    self.lastObservedLiveUrl = currentUrl
+                    if !self.isEditingAddress {
+                        self.urlText = currentUrl
+                    }
                 }
             }
         }
@@ -811,6 +836,7 @@ final class StudioViewModel {
         engine.liveClose()
         isLiveActive = false
         isOpeningLive = false
+        lastObservedLiveUrl = ""
         previewImage = nil
         statusText = ""
     }

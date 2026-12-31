@@ -49,6 +49,7 @@ struct ContentView: View {
                 ToolbarItem(placement: .principal) {
                     SafariAddressField(
                         text: $vm.urlText,
+                        isEditing: $vm.isEditingAddress,
                         placeholder: "Digite um site ou localhost:3000",
                         focusTrigger: vm.focusUrlTrigger,
                         canReload: !vm.urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -146,13 +147,13 @@ struct ContentView: View {
 
 private struct SafariAddressField: View {
     @Binding var text: String
+    @Binding var isEditing: Bool
     let placeholder: String
     let focusTrigger: Int
     let canReload: Bool
     let onSubmit: () -> Void
     let onReload: () -> Void
 
-    @State private var isEditing = false
     @State private var focusRequestId = 0
     @State private var isReloadHovered = false
     @Namespace private var globeNamespace
@@ -314,7 +315,7 @@ private struct AddressNSTextField: NSViewRepresentable {
         nsView.onFocusChange = { [weak coordinator = context.coordinator] focused in
             coordinator?.setEditing(focused)
         }
-        if nsView.stringValue != text {
+        if !isEditing && nsView.currentEditor() == nil && nsView.stringValue != text {
             nsView.stringValue = text
         }
         if context.coordinator.lastFocusRequestId != focusRequestId {
@@ -366,12 +367,17 @@ private struct AddressNSTextField: NSViewRepresentable {
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-                self.parent.onSubmit()
+                let submitted = textView.string
+                self.parent.text = submitted
                 setEditing(false)
                 control.window?.makeFirstResponder(nil)
+                self.parent.onSubmit()
                 return true
             }
             if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                if let field = control as? NSTextField {
+                    field.stringValue = self.parent.text
+                }
                 setEditing(false)
                 control.window?.makeFirstResponder(nil)
                 return true

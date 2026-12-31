@@ -734,11 +734,19 @@ impl UishotEngine {
         let holder = Arc::clone(&self.live_session);
         self.rt.block_on(async move {
             let maybe = holder.lock().await.clone();
-            if let Some(live) = maybe {
-                live.navigate(parsed.as_str())
-                    .await
-                    .map_err(|e| FfiError::Message { message: e.to_string() })?;
+            let Some(live) = maybe else {
+                return Err(FfiError::Message {
+                    message: "Sessão de preview encerrada".into(),
+                });
+            };
+            if !live.is_alive() {
+                return Err(FfiError::Message {
+                    message: "Sessão de preview encerrada".into(),
+                });
             }
+            live.navigate(parsed.as_str())
+                .await
+                .map_err(|e| FfiError::Message { message: e.to_string() })?;
             Ok(())
         })
     }
