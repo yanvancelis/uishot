@@ -27,8 +27,8 @@ struct CapturesOverlayView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
 
-                    if !vm.lastCapturedUrl.isEmpty {
-                        Text("· \(vm.lastCapturedUrl)")
+                    if !vm.sessionSubtitle.isEmpty {
+                        Text("· \(vm.sessionSubtitle)")
                             .font(.system(size: 12.5))
                             .foregroundStyle(.white.opacity(0.68))
                             .lineLimit(1)
@@ -48,7 +48,7 @@ struct CapturesOverlayView: View {
                     .controlSize(.regular)
 
                     Button {
-                        vm.exportAllZip()
+                        vm.saveAllToFolder()
                     } label: {
                         Label(
                             vm.savedAllFeedback ? "Salvas ✓" : "Salvar todas",
@@ -226,6 +226,8 @@ private struct ShotPreviewCard: View {
                 Button("Copiar imagem") { vm.copyShotToClipboard(shot) }
                 Button("Salvar como…") { vm.saveSingleShot(shot) }
                 Button("Revelar no Finder") { vm.revealInFinder(shot) }
+                Divider()
+                Button("Remover da sessão", role: .destructive) { vm.removeShot(shot) }
             }
 
             VStack(spacing: 2) {

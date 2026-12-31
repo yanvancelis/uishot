@@ -7,6 +7,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let shouldClose = MainActor.assumeIsolated {
+            StudioViewModel.shared.confirmCloseAndSaveIfNeeded(for: NSApp.keyWindow)
+        }
+        return shouldClose ? .terminateNow : .terminateCancel
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }
@@ -15,7 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct PrintStudioApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var vm = StudioViewModel()
+    @State private var vm = StudioViewModel.shared
 
     var body: some Scene {
         WindowGroup("Print Studio") {
@@ -53,13 +60,19 @@ struct PrintStudioApp: App {
                 .keyboardShortcut("g", modifiers: [.command])
                 .disabled(vm.shots.isEmpty && !vm.isBusy && !vm.showCapturesOverlay)
 
-                Button("Salvar Todas (ZIP)…") {
-                    vm.exportAllZip()
+                Button("Salvar Todas em Pasta…") {
+                    vm.saveAllToFolder()
                 }
                 .keyboardShortcut("s", modifiers: [.command])
                 .disabled(vm.shots.isEmpty)
 
-                Button("Mostrar Pasta no Finder") {
+                Button("Exportar Todas como ZIP…") {
+                    vm.exportAllZip()
+                }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(vm.shots.isEmpty)
+
+                Button("Mostrar Capturas da Sessão no Finder") {
                     vm.openOutputFolder()
                 }
                 .keyboardShortcut("o", modifiers: [.command, .shift])

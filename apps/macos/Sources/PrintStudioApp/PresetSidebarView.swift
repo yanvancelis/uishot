@@ -229,17 +229,25 @@ struct PresetSidebarView: View {
                     .foregroundStyle(.secondary))
                     .font(.system(size: 11))
 
-                Button {
-                    vm.openOutputFolder()
-                } label: {
-                    Text("Salvas em \(vm.outputDisplayPath)")
+                if vm.shots.isEmpty {
+                    Text("Mantidas na sessão até fechar")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .truncationMode(.middle)
+                } else {
+                    Button {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            vm.showCapturesOverlay = true
+                        }
+                    } label: {
+                        Text("\(vm.shots.count) na sessão · Ver capturas")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.accentColor)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Ver capturas da sessão (⌘G)")
                 }
-                .buttonStyle(.plain)
-                .help("Abrir pasta no Finder (⌘⇧O)")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 18)

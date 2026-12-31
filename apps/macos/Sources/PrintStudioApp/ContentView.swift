@@ -101,6 +101,9 @@ struct ContentView: View {
                     .transition(.opacity)
                     .zIndex(20)
             }
+
+            WindowCloseObserver(vm: vm)
+                .frame(width: 0, height: 0)
         }
         .animation(.easeOut(duration: 0.2), value: vm.showCapturesOverlay)
         .quickLookPreview($vm.quickLookURL)
@@ -306,6 +309,71 @@ private struct AddressNSTextField: NSViewRepresentable {
                 return true
             }
             return false
+        }
+    }
+}
+
+private struct WindowCloseObserver: NSViewRepresentable {
+    let vm: StudioViewModel
+
+    func makeCoordinator() -> WindowDelegateProxy {
+        WindowDelegateProxy(vm: vm)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        DispatchQueue.main.async {
+            attach(to: view.window, proxy: context.coordinator)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.vm = vm
+        DispatchQueue.main.async {
+            attach(to: nsView.window, proxy: context.coordinator)
+        }
+    }
+
+    private func attach(to window: NSWindow?, proxy: WindowDelegateProxy) {
+        guard let window else { return }
+        if window.delegate === proxy { return }
+        proxy.previousDelegate = window.delegate
+        window.delegate = proxy
+    }
+}
+
+private final class WindowDelegateProxy: NSObject, NSWindowDelegate {
+    var vm: StudioViewModel
+    weak var previousDelegate: NSWindowDelegate?
+
+    init(vm: StudioViewModel) {
+        self.vm = vm
+    }
+
+    override func responds(to aSelector: Selector!) -> Bool {
+        if aSelector == #selector(NSWindowDelegate.windowShouldClose(_:)) {
+            return true
+        }
+        if let prev = previousDelegate, prev.responds(to: aSelector) {
+            return true
+        }
+        return super.responds(to: aSelector)
+    }
+
+    override func forwardingTarget(for aSelector: Selector!) -> Any? {
+        if aSelector == #selector(NSWindowDelegate.windowShouldClose(_:)) {
+            return nil
+        }
+        if let prev = previousDelegate, prev.responds(to: aSelector) {
+            return prev
+        }
+        return super.forwardingTarget(for: aSelector)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        MainActor.assumeIsolated {
+            vm.confirmCloseAndSaveIfNeeded(for: sender)
         }
     }
 }

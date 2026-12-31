@@ -64,7 +64,7 @@ struct AdvancedOptionsSheet: View {
                 }
 
                 Section("Saída") {
-                    LabeledContent("Pasta") {
+                    LabeledContent("Pasta padrão ao salvar") {
                         HStack(spacing: 8) {
                             Text(vm.outputDisplayPath)
                                 .foregroundStyle(.secondary)

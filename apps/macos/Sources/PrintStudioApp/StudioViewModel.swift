@@ -95,12 +95,14 @@ private final class FrameCallbackBridge: LiveFrameListener, @unchecked Sendable 
 @Observable
 @MainActor
 final class StudioViewModel {
+    static let shared = StudioViewModel()
     static let primaryDeviceIds: [String] = ["mobile-app", "tablet-app", "desktop-app"]
     private static let outputDirDefaultsKey = "outputBaseDirectory"
 
     let engine: PrintStudioEngine
     let presets: [FfiPreset]
     let browserInfo: String?
+    let sessionDirectory: URL
 
     var urlText: String = ""
     var selectedPresetIds: Set<String> = ["mobile-app", "tablet-app", "desktop-app"]
@@ -144,16 +146,23 @@ final class StudioViewModel {
     var showAdvancedSheet: Bool = false
     var savedAllFeedback: Bool = false
     var lastCapturedUrl: String = ""
+    var capturedUrls: [String] = []
+    var hasUnsavedShots: Bool = false
+    var alreadyConfirmedClose: Bool = false
 
     var outputBaseDirectory: URL
     var lastRunDirectory: URL?
 
+    private var runCounter: Int = 0
     private var activeJobId: String?
 
     init() {
         self.engine = PrintStudioEngine()
         self.presets = self.engine.listPresets()
         self.browserInfo = self.engine.detectBrowser()
+        self.sessionDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("print-studio-session-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: self.sessionDirectory, withIntermediateDirectories: true)
 
         if let saved = UserDefaults.standard.string(forKey: Self.outputDirDefaultsKey), !saved.isEmpty {
             self.outputBaseDirectory = URL(fileURLWithPath: saved, isDirectory: true)
@@ -161,6 +170,13 @@ final class StudioViewModel {
             self.outputBaseDirectory = FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Pictures/Capturas", isDirectory: true)
         }
+    }
+
+    var sessionSubtitle: String {
+        if capturedUrls.count <= 1 {
+            return lastCapturedUrl
+        }
+        return "\(capturedUrls.count) páginas"
     }
 
     var jobCount: Int {
@@ -482,6 +498,7 @@ final class StudioViewModel {
     func goForward() { engine.liveGoForward() }
 
     private func makeRunDirectory(for rawUrl: String) -> URL? {
+        runCounter += 1
         let slug: String
         if let parsed = URL(string: rawUrl.contains("://") ? rawUrl : "https://\(rawUrl)"),
            let host = parsed.host, !host.isEmpty {
@@ -492,10 +509,8 @@ final class StudioViewModel {
             slug = "captura"
         }
 
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyyMMdd_HHmmss"
-        let stamp = fmt.string(from: Date())
-        let runDir = outputBaseDirectory.appendingPathComponent("\(slug)_\(stamp)", isDirectory: true)
+        let runName = String(format: "run-%03d_%@", runCounter, slug)
+        let runDir = sessionDirectory.appendingPathComponent(runName, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
             return runDir
@@ -508,9 +523,11 @@ final class StudioViewModel {
         guard !isBusy, canCapture else { return }
         let rawUrl = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
         errorMessage = nil
-        shots = []
         savedAllFeedback = false
         lastCapturedUrl = rawUrl
+        if !capturedUrls.contains(rawUrl) {
+            capturedUrls.append(rawUrl)
+        }
         isBusy = true
         progressDone = 0
         progressTotal = jobCount
@@ -586,8 +603,28 @@ final class StudioViewModel {
         statusText = "Cancelando…"
     }
 
+    func removeShot(_ shot: StudioShot) {
+        shots.removeAll { $0.id == shot.id }
+        try? FileManager.default.removeItem(at: shot.fileURL)
+        try? FileManager.default.removeItem(at: shot.thumbURL)
+        if shots.isEmpty {
+            hasUnsavedShots = false
+            showCapturesOverlay = false
+        }
+    }
+
     func clearShots() {
+        let fm = FileManager.default
+        if let items = try? fm.contentsOfDirectory(at: sessionDirectory, includingPropertiesForKeys: nil) {
+            for item in items {
+                try? fm.removeItem(at: item)
+            }
+        }
         shots = []
+        capturedUrls = []
+        lastCapturedUrl = ""
+        lastRunDirectory = nil
+        hasUnsavedShots = false
         showCapturesOverlay = false
         savedAllFeedback = false
         statusText = ""
@@ -612,6 +649,8 @@ final class StudioViewModel {
             progressTotal = Int(total)
             progressDone = Int(done)
             statusText = label
+            hasUnsavedShots = true
+            savedAllFeedback = false
             shots.append(
                 StudioShot(
                     filename: shot.filename,
@@ -664,7 +703,7 @@ final class StudioViewModel {
     }
 
     func openOutputFolder() {
-        let target = lastRunDirectory ?? outputBaseDirectory
+        let target = shots.isEmpty ? outputBaseDirectory : sessionDirectory
         if !FileManager.default.fileExists(atPath: target.path) {
             try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
         }
@@ -686,30 +725,131 @@ final class StudioViewModel {
         }
     }
 
-    func exportAllZip() {
-        guard !shots.isEmpty else { return }
+    @discardableResult
+    func saveAllToFolder() -> Bool {
+        guard !shots.isEmpty else { return false }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Salvar"
+        panel.message = "Escolha a pasta para salvar as \(shots.count) capturas da sessão."
+        panel.directoryURL = outputBaseDirectory
+        guard panel.runModal() == .OK, let destDir = panel.url else { return false }
+
+        let fm = FileManager.default
+        var used: [String: Int] = [:]
+        var copied = 0
+        do {
+            try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+            for shot in shots {
+                let count = (used[shot.filename] ?? 0) + 1
+                used[shot.filename] = count
+                let finalName: String
+                if count == 1 {
+                    finalName = shot.filename
+                } else if let dot = shot.filename.lastIndex(of: ".") {
+                    finalName = "\(shot.filename[..<dot])_\(count)\(shot.filename[dot...])"
+                } else {
+                    finalName = "\(shot.filename)_\(count)"
+                }
+                let target = destDir.appendingPathComponent(finalName)
+                if fm.fileExists(atPath: target.path) {
+                    try fm.removeItem(at: target)
+                }
+                try fm.copyItem(at: shot.fileURL, to: target)
+                copied += 1
+            }
+            outputBaseDirectory = destDir
+            UserDefaults.standard.set(destDir.path, forKey: Self.outputDirDefaultsKey)
+            hasUnsavedShots = false
+            savedAllFeedback = true
+            statusText = "\(copied) captura(s) salva(s) em \(outputDisplayPath)"
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                self?.savedAllFeedback = false
+            }
+            NSWorkspace.shared.open(destDir)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    func exportAllZip() -> Bool {
+        guard !shots.isEmpty else { return false }
         if shots.count == 1 {
             saveSingleShot(shots[0])
-            return
+            return true
         }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "capturas.zip"
         panel.allowedContentTypes = [.zip]
-        guard panel.runModal() == .OK, let dest = panel.url else { return }
+        guard panel.runModal() == .OK, let dest = panel.url else { return false }
 
         let entries = shots.map { FfiZipEntry(filename: $0.filename, filePath: $0.filePath) }
         do {
             let size = try engine.exportZip(entries: entries, destPath: dest.path)
             let kb = Double(size) / 1024.0
             statusText = String(format: "ZIP salvo (%.1f KB)", kb)
+            hasUnsavedShots = false
             savedAllFeedback = true
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(2))
                 self?.savedAllFeedback = false
             }
             NSWorkspace.shared.activateFileViewerSelecting([dest])
+            return true
         } catch {
             errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func cleanupSessionFiles() {
+        engine.liveClose()
+        try? FileManager.default.removeItem(at: sessionDirectory)
+    }
+
+    func confirmCloseAndSaveIfNeeded(for window: NSWindow?) -> Bool {
+        if alreadyConfirmedClose {
+            return true
+        }
+        if !hasUnsavedShots || shots.isEmpty {
+            cleanupSessionFiles()
+            alreadyConfirmedClose = true
+            return true
+        }
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = shots.count == 1
+            ? "Deseja salvar a captura antes de sair?"
+            : "Deseja salvar as \(shots.count) capturas antes de sair?"
+        alert.informativeText = "Se você sair sem salvar, as capturas desta sessão serão apagadas."
+        alert.addButton(withTitle: "Salvar em pasta…")
+        let discardButton = alert.addButton(withTitle: "Sair sem salvar")
+        discardButton.hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancelar")
+
+        let response = alert.runModal()
+        switch response {
+        case .alertFirstButtonReturn:
+            if saveAllToFolder() {
+                cleanupSessionFiles()
+                alreadyConfirmedClose = true
+                return true
+            }
+            return false
+        case .alertSecondButtonReturn:
+            cleanupSessionFiles()
+            alreadyConfirmedClose = true
+            return true
+        default:
+            return false
         }
     }
 
