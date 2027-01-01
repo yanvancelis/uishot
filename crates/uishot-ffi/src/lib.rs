@@ -151,6 +151,13 @@ pub struct FfiLiveFrame {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiPointInspection {
+    pub label: Option<String>,
+    pub selector: Option<String>,
+    pub tag: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiLocalhostService {
     pub port: u16,
     pub url: String,
@@ -826,6 +833,15 @@ impl UishotEngine {
         });
     }
 
+    pub fn live_set_screencast_quality(&self, scale: f64, jpeg_quality: u8) {
+        let holder = Arc::clone(&self.live_session);
+        self.rt.spawn(async move {
+            if let Some(live) = holder.lock().await.clone() {
+                let _ = live.set_screencast_quality(scale, jpeg_quality).await;
+            }
+        });
+    }
+
     pub fn live_mouse(&self, event_type: String, x: f64, y: f64, button: String, click_count: u32) {
         let holder = Arc::clone(&self.live_session);
         self.rt.spawn(async move {
@@ -853,6 +869,35 @@ impl UishotEngine {
                 let _ = live.dispatch_key(&event_type, &text, &key).await;
             }
         });
+    }
+
+    pub fn live_inspect_point(&self, x: f64, y: f64) -> Option<FfiPointInspection> {
+        let holder = Arc::clone(&self.live_session);
+        self.rt.block_on(async move {
+            let live = holder.lock().await.clone()?;
+            if !live.is_alive() {
+                return None;
+            }
+            let info = live.inspect_point(x, y).await?;
+            Some(FfiPointInspection {
+                label: info.label,
+                selector: info.selector,
+                tag: info.tag,
+            })
+        })
+    }
+
+    pub fn live_extract_primary_colors(&self) -> Vec<String> {
+        let holder = Arc::clone(&self.live_session);
+        self.rt.block_on(async move {
+            let Some(live) = holder.lock().await.clone() else {
+                return Vec::new();
+            };
+            if !live.is_alive() {
+                return Vec::new();
+            }
+            live.extract_primary_colors().await
+        })
     }
 
     pub fn live_close(&self) {

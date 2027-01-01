@@ -25,6 +25,10 @@ struct LivePreviewView: View {
                         image: image,
                         cssSize: vm.previewCssSize,
                         fillBounds: isWindowMode,
+                        pointerConfig: vm.pointerConfig,
+                        webcamConfig: vm.webcamConfig,
+                        webcamImage: (vm.isRecordingFlow && vm.isWebcamActive) ? vm.liveWebcamImage : nil,
+                        isRecordingFlow: vm.isRecordingFlow,
                         onMouse: { type, x, y, btn, count in
                             vm.engine.liveMouse(eventType: type, x: x, y: y, button: btn, clickCount: count)
                         },
@@ -33,11 +37,25 @@ struct LivePreviewView: View {
                         },
                         onKey: { type, text, key in
                             vm.engine.liveKey(eventType: type, text: text, key: key)
+                        },
+                        onCursorSample: { pt, visible, pressed in
+                            vm.recordCursorSample(cssPoint: pt, isVisible: visible, isPressed: pressed)
+                        },
+                        onRecordedClick: { pt in
+                            vm.recordFlowClick(cssPoint: pt)
                         }
                     )
                     .padding(.top, isWindowMode ? windowTopInset : 18)
                     .padding(.horizontal, isWindowMode ? windowHorizontalInset : 22)
                     .padding(.bottom, isWindowMode ? 0 : 18)
+                    .overlay(alignment: .top) {
+                        if vm.isRecordingFlow {
+                            FlowRecordingHUD(vm: vm)
+                                .padding(.top, 14)
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                        }
+                    }
+                    .animation(.spring(response: 0.25, dampingFraction: 0.85), value: vm.isRecordingFlow)
                 } else if vm.isOpeningLive {
                     VStack(spacing: 12) {
                         ProgressView()
@@ -341,20 +359,228 @@ private struct DevicesIllustration: View {
     }
 }
 
+private struct FlowRecordingHUD: View {
+    @Bindable var vm: StudioViewModel
+    @State private var showPointerPopover = false
+    @State private var hexDraft = "#FF6543"
+    @State private var pulse = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Color.red)
+                    .frame(width: 8, height: 8)
+                    .opacity(pulse ? 1.0 : 0.4)
+                    .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: pulse)
+
+                Text(FlowExporter.formatDuration(vm.recordingElapsed))
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.primary)
+
+                Text("· \(vm.recordedStepsCount) \(vm.recordedStepsCount == 1 ? "passo" : "passos")")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.primary.opacity(0.76))
+            }
+
+            Divider()
+                .frame(height: 16)
+
+            Button {
+                vm.toggleRecordingMicMute()
+            } label: {
+                let micOn = vm.isAudioRecordingActive && !vm.isRecordingMicMuted
+                HStack(spacing: 4) {
+                    Image(systemName: micOn ? "mic.fill" : "mic.slash")
+                        .font(.system(size: 11))
+                        .foregroundStyle(micOn ? Color.uishotAccent : Color.secondary)
+
+                    if micOn {
+                        HStack(spacing: 1.5) {
+                            ForEach(0..<3, id: \.self) { bar in
+                                let threshold = Float(bar + 1) * 0.22
+                                let active = vm.micInputLevel >= threshold
+                                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                                    .fill(active ? Color.uishotAccent : Color.primary.opacity(0.2))
+                                    .frame(width: 2.5, height: CGFloat(5 + bar * 3))
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.primary.opacity(0.08))
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(vm.selectedMicId.isEmpty)
+            .help(vm.selectedMicId.isEmpty
+                  ? "Microfone desativado no menu Captura"
+                  : (vm.isRecordingMicMuted ? "Reativar microfone" : "Silenciar microfone"))
+
+            Button {
+                vm.toggleRecordingWebcam()
+            } label: {
+                Image(systemName: vm.isWebcamActive ? "video.fill" : "video.slash.fill")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(vm.isWebcamActive ? Color.uishotAccent : Color.primary.opacity(0.82))
+                    .frame(minWidth: 28, minHeight: 20)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(Color.primary.opacity(vm.isWebcamActive ? 0.14 : 0.10))
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(vm.isWebcamActive ? "Desativar webcam" : "Ativar webcam")
+
+            Divider()
+                .frame(height: 16)
+
+            Button {
+                vm.markManualFlowStep()
+            } label: {
+                Label("Marcar tela", systemImage: "bookmark")
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .buttonStyle(.plain)
+            .help("Marcar tela atual no fluxo (⌘K)")
+
+            Button {
+                hexDraft = vm.pointerConfig.hexColor
+                showPointerPopover.toggle()
+            } label: {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(PointerColorUtils.swiftUIColor(from: vm.pointerConfig.hexColor))
+                        .frame(width: 10, height: 10)
+                    Image(systemName: vm.pointerConfig.style.iconName)
+                        .font(.system(size: 11.5))
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.primary.opacity(0.08))
+                )
+            }
+            .buttonStyle(.plain)
+            .help("Estilo e cor do ponteiro")
+            .popover(isPresented: $showPointerPopover, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Apontador")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    Picker("", selection: $vm.pointerConfig.style) {
+                        ForEach(PointerStyle.allCases) { style in
+                            Text(style.shortLabel).tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+
+                    if vm.pointerConfig.style == .agent || vm.pointerConfig.style == .circle {
+                        HStack(spacing: 6) {
+                            ForEach(vm.pagePrimaryColors, id: \.self) { swatch in
+                                Button {
+                                    vm.pointerConfig.hexColor = swatch
+                                    hexDraft = swatch
+                                } label: {
+                                    Circle()
+                                        .fill(PointerColorUtils.swiftUIColor(from: swatch))
+                                        .frame(width: 18, height: 18)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(
+                                                    vm.pointerConfig.hexColor == swatch ? Color.white : Color.clear,
+                                                    lineWidth: 2
+                                                )
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .help(swatch)
+                            }
+                        }
+
+                        TextField("#FF6543", text: $hexDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .onChange(of: hexDraft) { _, val in
+                                if let norm = PointerColorUtils.normalizeHex(val) {
+                                    vm.pointerConfig.hexColor = norm
+                                }
+                            }
+                    }
+
+                    if vm.pointerConfig.style == .agent {
+                        TextField("Etiqueta (ex: uishot)", text: $vm.pointerConfig.badgeText)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                    }
+                }
+                .padding(12)
+                .frame(width: 240)
+            }
+
+            Button {
+                vm.stopFlowRecording()
+            } label: {
+                Label("Parar", systemImage: "stop.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(Color.red)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help("Encerrar gravação e revisar fluxo (⌘⇧G)")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(.regularMaterial, in: Capsule(style: .continuous))
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+        .onAppear { pulse = true }
+    }
+}
+
 private struct LiveCanvasView: NSViewRepresentable {
     let image: CGImage
     let cssSize: CGSize
     let fillBounds: Bool
+    let pointerConfig: PointerConfig
+    let webcamConfig: WebcamConfig
+    let webcamImage: CGImage?
+    let isRecordingFlow: Bool
     let onMouse: (String, Double, Double, String, UInt32) -> Void
     let onWheel: (Double, Double, Double, Double) -> Void
     let onKey: (String, String, String) -> Void
+    let onCursorSample: (CGPoint, Bool, Bool) -> Void
+    let onRecordedClick: (CGPoint) -> Void
 
     func makeNSView(context: Context) -> LiveCanvasNSView {
         let view = LiveCanvasNSView()
         view.onMouse = onMouse
         view.onWheel = onWheel
         view.onKey = onKey
+        view.onCursorSample = onCursorSample
+        view.onRecordedClick = onRecordedClick
         view.fillBounds = fillBounds
+        view.pointerConfig = pointerConfig
+        view.webcamConfig = webcamConfig
+        view.webcamImage = webcamImage
+        view.isRecordingFlow = isRecordingFlow
         return view
     }
 
@@ -362,13 +588,28 @@ private struct LiveCanvasView: NSViewRepresentable {
         nsView.onMouse = onMouse
         nsView.onWheel = onWheel
         nsView.onKey = onKey
+        nsView.onCursorSample = onCursorSample
+        nsView.onRecordedClick = onRecordedClick
         nsView.cssSize = cssSize
         nsView.fillBounds = fillBounds
+        nsView.pointerConfig = pointerConfig
+        nsView.webcamConfig = webcamConfig
+        nsView.webcamImage = webcamImage
+        nsView.isRecordingFlow = isRecordingFlow
         nsView.currentImage = image
     }
 }
 
 private final class LiveCanvasNSView: NSView {
+    private static let invisibleCursor: NSCursor = {
+        let img = NSImage(size: NSSize(width: 1, height: 1))
+        img.lockFocus()
+        NSColor.clear.set()
+        NSRect(x: 0, y: 0, width: 1, height: 1).fill()
+        img.unlockFocus()
+        return NSCursor(image: img, hotSpot: .zero)
+    }()
+
     var currentImage: CGImage? {
         didSet { needsDisplay = true }
     }
@@ -376,11 +617,79 @@ private final class LiveCanvasNSView: NSView {
     var fillBounds: Bool = true {
         didSet { needsDisplay = true }
     }
+    var webcamConfig = WebcamConfig() {
+        didSet {
+            if oldValue != webcamConfig { needsDisplay = true }
+        }
+    }
+    var webcamImage: CGImage? {
+        didSet { needsDisplay = true }
+    }
+    var pointerConfig = PointerConfig() {
+        didSet {
+            if oldValue != pointerConfig {
+                window?.invalidateCursorRects(for: self)
+                needsDisplay = true
+            }
+        }
+    }
+    var isRecordingFlow: Bool = false {
+        didSet {
+            if oldValue != isRecordingFlow {
+                window?.invalidateCursorRects(for: self)
+                if !isRecordingFlow {
+                    activeRipples.removeAll()
+                    rippleTimer?.invalidate()
+                    rippleTimer = nil
+                }
+                needsDisplay = true
+            }
+        }
+    }
     var onMouse: ((String, Double, Double, String, UInt32) -> Void)?
     var onWheel: ((Double, Double, Double, Double) -> Void)?
     var onKey: ((String, String, String) -> Void)?
+    var onCursorSample: ((CGPoint, Bool, Bool) -> Void)?
+    var onRecordedClick: ((CGPoint) -> Void)?
+
+    private var hoverTrackingArea: NSTrackingArea?
+    private var hoverCssPoint: CGPoint?
+    private var isMousePressed: Bool = false
+    private var lastMoveSentAt: TimeInterval = 0
+    private var activeRipples: [(point: CGPoint, startedAt: TimeInterval)] = []
+    private var rippleTimer: Timer?
 
     override var acceptsFirstResponder: Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if isRecordingFlow && pointerConfig.style != .hidden {
+            addCursorRect(bounds, cursor: Self.invisibleCursor)
+        }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if isRecordingFlow && pointerConfig.style != .hidden {
+            Self.invisibleCursor.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
 
     private func imageRect() -> CGRect {
         if fillBounds {
@@ -449,17 +758,125 @@ private final class LiveCanvasNSView: NSView {
             ctx.strokePath()
         }
 
+        if isRecordingFlow, let webcamImage, webcamConfig.isVisible {
+            WebcamOverlayRenderer.draw(
+                in: ctx,
+                rect: rect,
+                image: webcamImage,
+                config: webcamConfig,
+                borderHex: pointerConfig.hexColor
+            )
+        }
+
+        if isRecordingFlow && pointerConfig.style != .hidden {
+            let now = ProcessInfo.processInfo.systemUptime
+            let ripples: [(point: CGPoint, progress: CGFloat)] = activeRipples.compactMap { item in
+                let elapsed = now - item.startedAt
+                guard elapsed >= 0 && elapsed <= 0.45 else { return nil }
+                return (item.point, CGFloat(elapsed / 0.45))
+            }
+            PointerOverlayRenderer.draw(
+                in: ctx,
+                rect: rect,
+                cssSize: cssSize,
+                cssPoint: hoverCssPoint,
+                isPressed: isMousePressed,
+                clickRipples: ripples,
+                config: pointerConfig
+            )
+        }
+
         ctx.restoreGState()
+    }
+
+    private func startRippleTimerIfNeeded() {
+        guard rippleTimer == nil else { return }
+        rippleTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] timer in
+            guard let self else {
+                timer.invalidate()
+                return
+            }
+            let now = ProcessInfo.processInfo.systemUptime
+            self.activeRipples.removeAll { now - $0.startedAt > 0.45 }
+            self.needsDisplay = true
+            if self.activeRipples.isEmpty {
+                timer.invalidate()
+                self.rippleTimer = nil
+            }
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard let pt = toCssPoint(event) else {
+            if hoverCssPoint != nil {
+                hoverCssPoint = nil
+                if isRecordingFlow {
+                    onCursorSample?(.zero, false, false)
+                    needsDisplay = true
+                }
+            }
+            return
+        }
+        let cgPt = CGPoint(x: pt.0, y: pt.1)
+        hoverCssPoint = cgPt
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastMoveSentAt >= 0.04 {
+            lastMoveSentAt = now
+            onMouse?("mouseMoved", pt.0, pt.1, "none", 0)
+        }
+        if isRecordingFlow {
+            onCursorSample?(cgPt, true, isMousePressed)
+            needsDisplay = true
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let pt = toCssPoint(event) else { return }
+        let cgPt = CGPoint(x: pt.0, y: pt.1)
+        hoverCssPoint = cgPt
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastMoveSentAt >= 0.04 {
+            lastMoveSentAt = now
+            onMouse?("mouseMoved", pt.0, pt.1, "left", 0)
+        }
+        if isRecordingFlow {
+            onCursorSample?(cgPt, true, true)
+            needsDisplay = true
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hoverCssPoint = nil
+        if isRecordingFlow {
+            onCursorSample?(.zero, false, false)
+            needsDisplay = true
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         guard let pt = toCssPoint(event) else { return }
+        let cgPt = CGPoint(x: pt.0, y: pt.1)
+        hoverCssPoint = cgPt
+        isMousePressed = true
+        if isRecordingFlow {
+            activeRipples.append((cgPt, ProcessInfo.processInfo.systemUptime))
+            startRippleTimerIfNeeded()
+            onRecordedClick?(cgPt)
+            needsDisplay = true
+        }
         onMouse?("mousePressed", pt.0, pt.1, "left", UInt32(max(1, event.clickCount)))
     }
 
     override func mouseUp(with event: NSEvent) {
+        isMousePressed = false
         guard let pt = toCssPoint(event) else { return }
+        let cgPt = CGPoint(x: pt.0, y: pt.1)
+        hoverCssPoint = cgPt
+        if isRecordingFlow {
+            onCursorSample?(cgPt, true, false)
+            needsDisplay = true
+        }
         onMouse?("mouseReleased", pt.0, pt.1, "left", UInt32(max(1, event.clickCount)))
     }
 

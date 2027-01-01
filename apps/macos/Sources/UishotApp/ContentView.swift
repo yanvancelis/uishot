@@ -5,6 +5,10 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var vm: StudioViewModel
 
+    private var isOverlayPresented: Bool {
+        vm.showCapturesOverlay || vm.showFlowReviewSheet
+    }
+
     var body: some View {
         ZStack {
             NavigationSplitView {
@@ -44,27 +48,8 @@ struct ContentView: View {
                 }
                 .animation(.spring(response: 0.3, dampingFraction: 0.8), value: vm.isBusy || !vm.shots.isEmpty)
             }
-            .allowsHitTesting(!vm.showCapturesOverlay)
+            .allowsHitTesting(!isOverlayPresented)
             .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    HStack(spacing: 2) {
-                        AddressNavButton(
-                            systemName: "chevron.left",
-                            tooltip: "Voltar (⌘[)",
-                            isEnabled: vm.isLiveActive && vm.canGoBack,
-                            action: { vm.goBack() }
-                        )
-                        AddressNavButton(
-                            systemName: "chevron.right",
-                            tooltip: "Avançar (⌘])",
-                            isEnabled: vm.isLiveActive && vm.canGoForward,
-                            action: { vm.goForward() }
-                        )
-                    }
-                    .opacity(vm.showCapturesOverlay ? 0 : 1)
-                    .allowsHitTesting(!vm.showCapturesOverlay)
-                }
-
                 if #available(macOS 26.0, *) {
                     ToolbarItem(placement: .principal) {
                         addressBarView
@@ -76,58 +61,71 @@ struct ContentView: View {
                     }
                 }
 
-                ToolbarItem(placement: .primaryAction) {
-                    HStack(spacing: 8) {
-                        if let update = vm.availableUpdate {
-                            Button {
-                                vm.installAvailableUpdate()
-                            } label: {
-                                Label("Atualizar v\(update.version)", systemImage: "arrow.down.circle.fill")
-                                    .padding(.horizontal, 6)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.green)
-                            .help("Atualizar uishot para v\(update.version) e reiniciar")
-                        } else if vm.isUpdatingApp {
-                            HStack(spacing: 6) {
-                                ProgressView()
-                                    .controlSize(.small)
-                                if case .downloading(let progress, _) = vm.updateState, progress > 0 {
-                                    Text(String(format: "%.0f%%", progress * 100))
-                                        .font(.system(size: 11.5).monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                } else {
-                                    Text("Atualizando…")
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(.secondary)
+                if vm.availableUpdate != nil || vm.isUpdatingApp {
+                    ToolbarItem(placement: .primaryAction) {
+                        Group {
+                            if let update = vm.availableUpdate {
+                                Button {
+                                    vm.installAvailableUpdate()
+                                } label: {
+                                    Label("Atualizar v\(update.version)", systemImage: "arrow.down.circle.fill")
+                                        .padding(.horizontal, 6)
                                 }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.green)
+                                .help("Atualizar uishot para v\(update.version) e reiniciar")
+                            } else if vm.isUpdatingApp {
+                                HStack(spacing: 6) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    if case .downloading(let progress, _) = vm.updateState, progress > 0 {
+                                        Text(String(format: "%.0f%%", progress * 100))
+                                            .font(.system(size: 11.5).monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    } else {
+                                        Text("Atualizando…")
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
                             }
-                            .padding(.horizontal, 8)
                         }
-
-                        if vm.isBusy {
-                            Button {
-                                vm.cancelCapture()
-                            } label: {
-                                Label("Cancelar", systemImage: "stop.circle.fill")
-                                    .padding(.horizontal, 6)
-                            }
-                            .tint(.red)
-                            .help("Cancelar captura (⌘.)")
-                        } else {
-                            Button {
-                                vm.startCapture()
-                            } label: {
-                                Label("Capturar", systemImage: "camera")
-                                    .padding(.horizontal, 6)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(!vm.canCapture)
-                            .help("Capturar lote (⌘R)")
-                        }
+                        .opacity(vm.showCapturesOverlay ? 0 : 1)
+                        .allowsHitTesting(!isOverlayPresented)
                     }
-                    .opacity(vm.showCapturesOverlay ? 0 : 1)
-                    .allowsHitTesting(!vm.showCapturesOverlay)
+                }
+
+                // Seletor de modo (Print / Vídeo) separado do botão de ação, no mesmo estilo da Escala na sidebar
+                if #available(macOS 26.0, *) {
+                    ToolbarItem(placement: .primaryAction) {
+                        ToolbarModeToggle(selection: $vm.toolbarActionMode)
+                            .disabled(vm.isBusy || vm.isRecordingFlow)
+                            .padding(.trailing, 10)
+                            .opacity(vm.showCapturesOverlay ? 0 : 1)
+                            .allowsHitTesting(!isOverlayPresented)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .primaryAction) {
+                        ToolbarModeToggle(selection: $vm.toolbarActionMode)
+                            .disabled(vm.isBusy || vm.isRecordingFlow)
+                            .padding(.trailing, 10)
+                            .opacity(vm.showCapturesOverlay ? 0 : 1)
+                            .allowsHitTesting(!isOverlayPresented)
+                    }
+                }
+
+                // Botão de ação principal (destaque #FF6543 ou vermelho durante gravação/captura)
+                if #available(macOS 26.0, *) {
+                    ToolbarItem(placement: .primaryAction) {
+                        primaryActionButton
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .primaryAction) {
+                        primaryActionButton
+                    }
                 }
             }
 
@@ -138,10 +136,18 @@ struct ContentView: View {
                     .zIndex(20)
             }
 
+            // Ilha de edição fullscreen do fluxo gravado
+            if vm.showFlowReviewSheet {
+                FlowReviewSheet(vm: vm)
+                    .transition(.opacity)
+                    .zIndex(25)
+            }
+
             WindowCloseObserver(vm: vm)
                 .frame(width: 0, height: 0)
         }
         .animation(.easeOut(duration: 0.2), value: vm.showCapturesOverlay)
+        .animation(.easeOut(duration: 0.2), value: vm.showFlowReviewSheet)
         .quickLookPreview($vm.quickLookURL)
         .sheet(isPresented: $vm.showAdvancedSheet) {
             AdvancedOptionsSheet(vm: vm)
@@ -149,7 +155,68 @@ struct ContentView: View {
         .sheet(isPresented: $vm.showRouteCrawlSheet) {
             RouteCrawlSheet(vm: vm)
         }
+        .onChange(of: vm.showFlowReviewSheet) { _, _ in
+            vm.syncCameraPreviewState()
+        }
         .tint(.uishotBrand)
+    }
+
+    private var primaryActionButton: some View {
+        Group {
+            if vm.toolbarActionMode == .record {
+                if vm.isRecordingFlow {
+                    Button {
+                        vm.stopFlowRecording()
+                    } label: {
+                        Text("Parar \(FlowExporter.formatDuration(vm.recordingElapsed))")
+                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                            .frame(minWidth: 88)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .help("Encerrar gravação de vídeo e fluxo (⌘⇧G)")
+                } else {
+                    Button {
+                        vm.startFlowRecording()
+                    } label: {
+                        Text("Gravar")
+                            .font(.system(size: 13, weight: .semibold))
+                            .frame(minWidth: 88)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.uishotBrand)
+                    .disabled(!vm.isLiveActive)
+                    .help("Gravar fluxo em vídeo, GIF e prints (⌘⇧G)")
+                }
+            } else {
+                if vm.isBusy {
+                    Button {
+                        vm.cancelCapture()
+                    } label: {
+                        Text("Cancelar")
+                            .font(.system(size: 13, weight: .semibold))
+                            .frame(minWidth: 88)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .help("Cancelar captura (⌘.)")
+                } else {
+                    Button {
+                        vm.startCapture()
+                    } label: {
+                        Text("Capturar")
+                            .font(.system(size: 13, weight: .semibold))
+                            .frame(minWidth: 88)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.uishotBrand)
+                    .disabled(!vm.canCapture)
+                    .help("Capturar lote de prints (⌘R)")
+                }
+            }
+        }
+        .opacity(isOverlayPresented ? 0 : 1)
+        .allowsHitTesting(!isOverlayPresented)
     }
 
     private var addressBarView: some View {
@@ -158,7 +225,15 @@ struct ContentView: View {
             isEditing: $vm.isEditingAddress,
             placeholder: "Entre em um site ou em um endereço localhost",
             focusTrigger: vm.focusUrlTrigger,
+            canGoBack: vm.isLiveActive && vm.canGoBack,
+            canGoForward: vm.isLiveActive && vm.canGoForward,
             canReload: !vm.urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            onGoBack: {
+                vm.goBack()
+            },
+            onGoForward: {
+                vm.goForward()
+            },
             onSubmit: {
                 vm.loadUrlInPreview()
             },
@@ -170,8 +245,51 @@ struct ContentView: View {
                 }
             }
         )
-        .opacity(vm.showCapturesOverlay ? 0 : 1)
-        .allowsHitTesting(!vm.showCapturesOverlay)
+        .opacity(isOverlayPresented ? 0 : 1)
+        .allowsHitTesting(!isOverlayPresented)
+    }
+}
+
+private struct ToolbarModeToggle: View {
+    @Binding var selection: ToolbarActionMode
+    @Namespace private var modeNamespace
+
+    var body: some View {
+        HStack(spacing: 2) {
+            modeButton(mode: .capture, icon: "camera", tooltip: "Modo Print (captura de telas)")
+            modeButton(mode: .record, icon: "video", tooltip: "Modo Vídeo (fluxo, GIF e áudio)")
+        }
+        .padding(2.5)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.08))
+        )
+    }
+
+    private func modeButton(mode: ToolbarActionMode, icon: String, tooltip: String) -> some View {
+        let isSelected = selection == mode
+        return Button {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                selection = mode
+            }
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? .white : .primary)
+                .frame(width: 32, height: 26)
+                .background {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.uishotBrand)
+                            .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                            .matchedGeometryEffect(id: "toolbarModeActive", in: modeNamespace)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .help(tooltip)
     }
 }
 
@@ -210,18 +328,18 @@ private struct AddressNavButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(
                     isEnabled
                         ? (isHovered ? Color.primary : Color.secondary)
                         : Color.secondary.opacity(0.32)
                 )
-                .frame(width: 26, height: 26)
+                .frame(width: 22, height: 22)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    Circle()
                         .fill(isEnabled && isHovered ? Color.primary.opacity(0.08) : Color.clear)
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
@@ -237,7 +355,11 @@ private struct SafariAddressField: View {
     @Binding var isEditing: Bool
     let placeholder: String
     let focusTrigger: Int
+    let canGoBack: Bool
+    let canGoForward: Bool
     let canReload: Bool
+    let onGoBack: () -> Void
+    let onGoForward: () -> Void
     let onSubmit: () -> Void
     let onReload: () -> Void
 
@@ -247,7 +369,7 @@ private struct SafariAddressField: View {
 
     var body: some View {
         ZStack {
-            // Estado sem foco: globo + texto centralizados como no Safari.
+            // Estado sem foco: globo + texto centralizados entre < > e Atualizar.
             if !isEditing {
                 HStack(spacing: 6) {
                     Image(systemName: "globe")
@@ -260,39 +382,71 @@ private struct SafariAddressField: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                .padding(.horizontal, 36)
+                .padding(.leading, 64)
+                .padding(.trailing, 38)
                 .allowsHitTesting(false)
             }
 
-            // Camada de edição real (NSTextField nativo sempre alinhado à esquerda) + botão Atualizar.
-            HStack(spacing: 8) {
-                if isEditing {
-                    Image(systemName: "globe")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                        .matchedGeometryEffect(id: "addressGlobe", in: globeNamespace)
-                } else {
-                    Color.clear
-                        .frame(width: 14, height: 14)
+            // Camada real: < > à esquerda, campo de endereço no centro e Atualizar à direita.
+            HStack(spacing: 6) {
+                HStack(spacing: 1) {
+                    AddressNavButton(
+                        systemName: "chevron.left",
+                        tooltip: "Voltar (⌘[)",
+                        isEnabled: canGoBack,
+                        action: onGoBack
+                    )
+                    AddressNavButton(
+                        systemName: "chevron.right",
+                        tooltip: "Avançar (⌘])",
+                        isEnabled: canGoForward,
+                        action: onGoForward
+                    )
                 }
 
-                ZStack(alignment: .leading) {
-                    if isEditing && text.isEmpty {
-                        Text(placeholder)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary.opacity(0.38))
-                            .lineLimit(1)
-                            .allowsHitTesting(false)
+                Rectangle()
+                    .fill(Color.primary.opacity(0.12))
+                    .frame(width: 1, height: 16)
+                    .padding(.horizontal, 1)
+
+                HStack(spacing: 6) {
+                    if isEditing {
+                        Image(systemName: "globe")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                            .matchedGeometryEffect(id: "addressGlobe", in: globeNamespace)
+                    } else {
+                        Color.clear
+                            .frame(width: 14, height: 14)
                     }
 
-                    AddressNSTextField(
-                        text: $text,
-                        isEditing: $isEditing,
-                        focusRequestId: focusRequestId,
-                        onSubmit: onSubmit
-                    )
-                    .frame(height: 20)
-                    .opacity(isEditing ? 1 : 0.001)
+                    ZStack(alignment: .leading) {
+                        if isEditing && text.isEmpty {
+                            Text(placeholder)
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary.opacity(0.38))
+                                .lineLimit(1)
+                                .allowsHitTesting(false)
+                        }
+
+                        AddressNSTextField(
+                            text: $text,
+                            isEditing: $isEditing,
+                            focusRequestId: focusRequestId,
+                            onSubmit: onSubmit
+                        )
+                        .frame(height: 20)
+                        .opacity(isEditing ? 1 : 0.001)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if !isEditing {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            isEditing = true
+                        }
+                    }
+                    focusRequestId += 1
                 }
 
                 Button(action: onReload) {
@@ -313,10 +467,10 @@ private struct SafariAddressField: View {
                 }
                 .help("Atualizar página (⌘⇧R)")
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 10)
+            .padding(.leading, 8)
+            .padding(.trailing, 8)
         }
-        .frame(minWidth: 280, idealWidth: 460, maxWidth: 560, minHeight: 34, maxHeight: 34)
+        .frame(minWidth: 320, idealWidth: 480, maxWidth: 580, minHeight: 34, maxHeight: 34)
         .modifier(AddressBarSurfaceModifier(isEditing: isEditing))
         .overlay(
             Capsule(style: .continuous)
@@ -325,15 +479,6 @@ private struct SafariAddressField: View {
                     lineWidth: 2
                 )
         )
-        .contentShape(Capsule())
-        .onTapGesture {
-            if !isEditing {
-                withAnimation(.easeOut(duration: 0.18)) {
-                    isEditing = true
-                }
-            }
-            focusRequestId += 1
-        }
         .onChange(of: focusTrigger) { _, _ in
             withAnimation(.easeOut(duration: 0.18)) {
                 isEditing = true

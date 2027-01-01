@@ -12,6 +12,12 @@ enum CaptureMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum ToolbarActionMode: String, CaseIterable, Identifiable {
+    case capture
+    case record
+    var id: String { rawValue }
+}
+
 enum AspectRatioPreset: String, CaseIterable, Identifiable {
     case free = "Livre"
     case r16x9 = "16:9"
@@ -120,6 +126,9 @@ final class StudioViewModel {
     private static let outputDirDefaultsKey = "outputBaseDirectory"
     private static let preferredBrowserDefaultsKey = "preferredBrowserPath"
     private static let autoCheckUpdatesDefaultsKey = "autoCheckUpdates"
+    private static let selectedMicDefaultsKey = "selectedMicId"
+    private static let selectedCameraDefaultsKey = "selectedCameraId"
+    private static let recordingQualityDefaultsKey = "recordingQuality"
 
     let engine: UishotEngine
     let presets: [FfiPreset]
@@ -202,6 +211,65 @@ final class StudioViewModel {
     var isScanningLocalhost: Bool = false
     private var periodicLocalhostTask: Task<Void, Never>?
 
+    var pointerConfig = PointerConfig()
+    var pagePrimaryColors: [String] = PointerColorUtils.curatedSwatches
+    var hasExtractedPageColors: Bool = false
+    var toolbarActionMode: ToolbarActionMode = .capture {
+        didSet {
+            if oldValue != toolbarActionMode {
+                syncCameraPreviewState()
+            }
+        }
+    }
+    var isRecordingFlow: Bool = false
+    var recordingElapsed: TimeInterval = 0
+    var recordedStepsCount: Int = 0
+    var lastRecordedFlow: RecordedFlowSession?
+    var showFlowReviewSheet: Bool = false
+
+    var audioInputDevices: [AudioInputDevice] = []
+    var selectedMicId: String = "default"
+    var lastNonEmptyMicId: String = "default"
+    var micInputLevel: Float = 0
+    var isAudioRecordingActive: Bool = false
+    var isRecordingMicMuted: Bool = false
+    var micWarning: String?
+    var transcriptLocale: TranscriptLocale = .ptBR
+    private var audioRecorder: FlowAudioRecorder?
+
+    var recordingQuality: RecordingQuality = .high
+    var cameraInputDevices: [CameraInputDevice] = []
+    var selectedCameraId: String = ""
+    var lastNonEmptyCameraId: String = "default"
+    var webcamConfig = WebcamConfig() {
+        didSet {
+            if oldValue.shape != webcamConfig.shape {
+                cameraRecorder?.setRemoveBackground(webcamConfig.shape == .cutout)
+            }
+        }
+    }
+    var isWebcamActive: Bool = false
+    var liveWebcamImage: CGImage?
+    var cameraWarning: String?
+    private var cameraRecorder: FlowCameraRecorder?
+    private var recCameraFrames: [RecordedCameraFrame] = []
+
+    var isMicEnabled: Bool { !selectedMicId.isEmpty }
+    var isWebcamEnabled: Bool { !selectedCameraId.isEmpty }
+
+    private var recordingStartUptime: TimeInterval = 0
+    private var recordingStartedAtDate: Date = Date()
+    private var recordingTimerTask: Task<Void, Never>?
+    private var recPageFrames: [RecordedPageFrame] = []
+    private var recCursorSamples: [RecordedCursorSample] = []
+    private var recClickEvents: [RecordedClickEvent] = []
+    private var recSteps: [RecordedFlowStep] = []
+    private var lastLiveFrameJpeg: Data?
+    private var lastRecordedFrameTime: TimeInterval = -1
+    private var lastRecordedCursorTime: TimeInterval = -1
+    private var lastRecordedNavUrl: String = ""
+    private var lastRecordedNavStepTime: TimeInterval = -10
+
     var isBusy: Bool = false
     var progressDone: Int = 0
     var progressTotal: Int = 0
@@ -283,7 +351,133 @@ final class StudioViewModel {
             self.startPeriodicUpdateChecks()
         }
 
+        self.refreshAudioInputDevices()
+        if UserDefaults.standard.object(forKey: Self.selectedMicDefaultsKey) != nil,
+           let savedMic = UserDefaults.standard.string(forKey: Self.selectedMicDefaultsKey) {
+            self.selectedMicId = savedMic
+        } else {
+            self.selectedMicId = "default"
+        }
+
+        self.refreshCameraInputDevices()
+        if let savedCam = UserDefaults.standard.string(forKey: Self.selectedCameraDefaultsKey) {
+            self.selectedCameraId = savedCam
+            if !savedCam.isEmpty {
+                self.lastNonEmptyCameraId = savedCam
+            }
+        }
+        if !self.selectedMicId.isEmpty {
+            self.lastNonEmptyMicId = self.selectedMicId
+        }
+        if let savedQuality = UserDefaults.standard.string(forKey: Self.recordingQualityDefaultsKey),
+           let parsedQuality = RecordingQuality(rawValue: savedQuality) {
+            self.recordingQuality = parsedQuality
+        }
+
         self.startPeriodicLocalhostScan()
+    }
+
+    func refreshCameraInputDevices() {
+        cameraInputDevices = CameraDeviceDiscovery.listCameras()
+        if !selectedCameraId.isEmpty && selectedCameraId != "default" && !cameraInputDevices.contains(where: { $0.id == selectedCameraId }) {
+            selectCamera(id: "default")
+        }
+    }
+
+    func selectCamera(id: String) {
+        if !id.isEmpty {
+            lastNonEmptyCameraId = id
+        }
+        selectedCameraId = id
+        UserDefaults.standard.set(id, forKey: Self.selectedCameraDefaultsKey)
+        if cameraRecorder != nil {
+            cameraRecorder?.stop()
+            cameraRecorder = nil
+            liveWebcamImage = nil
+            isWebcamActive = false
+        }
+        syncCameraPreviewState()
+    }
+
+    func openLastRecordedFlow() {
+        guard lastRecordedFlow != nil else { return }
+        showFlowReviewSheet = true
+        syncCameraPreviewState()
+    }
+
+    func syncCameraPreviewState() {
+        let wantsCamera = (toolbarActionMode == .record && !selectedCameraId.isEmpty && !showFlowReviewSheet)
+            || (isRecordingFlow && isWebcamActive)
+
+        if wantsCamera {
+            let targetDeviceId = selectedCameraId.isEmpty ? "default" : selectedCameraId
+            if cameraRecorder == nil {
+                startWebcamCapture(deviceId: targetDeviceId, forRecording: isRecordingFlow)
+            }
+        } else {
+            if let cam = cameraRecorder {
+                cam.stop()
+                cameraRecorder = nil
+            }
+            isWebcamActive = false
+            liveWebcamImage = nil
+        }
+    }
+
+    var selectedCameraDisplayName: String {
+        if selectedCameraId.isEmpty { return "Desligada" }
+        if selectedCameraId == "default" { return "Câmera padrão" }
+        return cameraInputDevices.first { $0.id == selectedCameraId }?.name ?? "Câmera"
+    }
+
+    func refreshAudioInputDevices() {
+        audioInputDevices = AudioDeviceDiscovery.listMicrophones()
+        if !selectedMicId.isEmpty && selectedMicId != "default" && !audioInputDevices.contains(where: { $0.id == selectedMicId }) {
+            selectMic(id: "default")
+        }
+    }
+
+    func setRecordingQuality(_ quality: RecordingQuality) {
+        recordingQuality = quality
+        UserDefaults.standard.set(quality.rawValue, forKey: Self.recordingQualityDefaultsKey)
+    }
+
+    func setMicEnabled(_ enabled: Bool) {
+        if enabled {
+            let target = lastNonEmptyMicId.isEmpty ? "default" : lastNonEmptyMicId
+            selectMic(id: target)
+        } else {
+            if !selectedMicId.isEmpty {
+                lastNonEmptyMicId = selectedMicId
+            }
+            selectMic(id: "")
+        }
+    }
+
+    func setWebcamEnabled(_ enabled: Bool) {
+        if enabled {
+            let target = lastNonEmptyCameraId.isEmpty ? "default" : lastNonEmptyCameraId
+            selectCamera(id: target)
+        } else {
+            if !selectedCameraId.isEmpty {
+                lastNonEmptyCameraId = selectedCameraId
+            }
+            selectCamera(id: "")
+        }
+    }
+
+    func selectMic(id: String) {
+        if !id.isEmpty {
+            lastNonEmptyMicId = id
+        }
+        selectedMicId = id
+        UserDefaults.standard.set(id, forKey: Self.selectedMicDefaultsKey)
+    }
+
+    var selectedMicDisplayName: String {
+        if selectedMicId.isEmpty { return "Sem áudio" }
+        if selectedMicId == "default" { return "Microfone padrão" }
+        return audioInputDevices.first { $0.id == selectedMicId }?.name ?? "Microfone"
     }
 
     private func startPeriodicLocalhostScan() {
@@ -823,7 +1017,8 @@ final class StudioViewModel {
         statusText = "Abrindo preview…"
 
         let bridge = FrameCallbackBridge { [weak self] frame in
-            guard let source = CGImageSourceCreateWithData(frame.jpegData as CFData, nil),
+            let jpegData = frame.jpegData
+            guard let source = CGImageSourceCreateWithData(jpegData as CFData, nil),
                   let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
                 return
             }
@@ -836,6 +1031,7 @@ final class StudioViewModel {
                 guard let self else { return }
                 self.previewImage = cgImage
                 self.previewCssSize = CGSize(width: w, height: h)
+                self.lastLiveFrameJpeg = jpegData
                 if self.canGoBack != back { self.canGoBack = back }
                 if self.canGoForward != forward { self.canGoForward = forward }
                 if !currentUrl.isEmpty,
@@ -845,6 +1041,10 @@ final class StudioViewModel {
                     if !self.isEditingAddress {
                         self.urlText = currentUrl
                     }
+                    self.schedulePageColorRefresh()
+                }
+                if self.isRecordingFlow {
+                    self.ingestRecordedFrame(jpegData: jpegData, cssSize: CGSize(width: w, height: h), currentUrl: currentUrl)
                 }
             }
         }
@@ -874,19 +1074,584 @@ final class StudioViewModel {
             errorMessage = error
         } else {
             isLiveActive = true
+            schedulePageColorRefresh()
+        }
+    }
+
+    private func schedulePageColorRefresh() {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard let self, self.isLiveActive else { return }
+            self.refreshPagePrimaryColors()
+        }
+    }
+
+    func refreshPagePrimaryColors() {
+        guard isLiveActive else { return }
+        let engineRef = self.engine
+        let snapshotImage = self.previewImage
+        Task.detached { [weak self] in
+            let domColors = engineRef.liveExtractPrimaryColors()
+            let result = PointerColorUtils.extractPrimaryColors(from: snapshotImage, domColors: domColors)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.pagePrimaryColors = result.colors
+                self.hasExtractedPageColors = result.fromPage
+            }
         }
     }
 
     func closeLiveSession() {
+        if isRecordingFlow {
+            stopFlowRecording()
+        } else {
+            syncCameraPreviewState()
+        }
         engine.liveClose()
         isLiveActive = false
         isOpeningLive = false
         canGoBack = false
         canGoForward = false
         lastObservedLiveUrl = ""
+        lastLiveFrameJpeg = nil
         previewImage = nil
+        pagePrimaryColors = PointerColorUtils.curatedSwatches
+        hasExtractedPageColors = false
         statusText = ""
         refreshLocalhostServices()
+    }
+
+    // MARK: - Gravação de Fluxo (Telas + GIF + Ponteiro Vetorial)
+
+    private func recordingTimestamp() -> TimeInterval {
+        max(0, ProcessInfo.processInfo.systemUptime - recordingStartUptime)
+    }
+
+    func startFlowRecording() {
+        guard isLiveActive, !isRecordingFlow else { return }
+        errorMessage = nil
+
+        recordingStartUptime = ProcessInfo.processInfo.systemUptime
+        recordingStartedAtDate = Date()
+        recordingElapsed = 0
+        recPageFrames.removeAll(keepingCapacity: true)
+        recCameraFrames.removeAll(keepingCapacity: true)
+        recCursorSamples.removeAll(keepingCapacity: true)
+        recClickEvents.removeAll(keepingCapacity: true)
+        recSteps.removeAll(keepingCapacity: true)
+        lastRecordedFrameTime = -1
+        lastRecordedCursorTime = -1
+        let startUrl = lastObservedLiveUrl.isEmpty ? urlText : lastObservedLiveUrl
+        lastRecordedNavUrl = startUrl
+        lastRecordedNavStepTime = 0
+
+        if let jpeg = lastLiveFrameJpeg {
+            recPageFrames.append(RecordedPageFrame(timestamp: 0, jpegData: jpeg, cssSize: previewCssSize))
+            lastRecordedFrameTime = 0
+            recSteps.append(
+                RecordedFlowStep(
+                    id: UUID(),
+                    title: "Início",
+                    url: startUrl,
+                    timestamp: 0,
+                    kind: .initial,
+                    clickCssPoint: nil,
+                    selector: nil,
+                    jpegData: jpeg,
+                    cssSize: previewCssSize,
+                    isIncluded: true
+                )
+            )
+        }
+        recordedStepsCount = recSteps.count
+        toolbarActionMode = .record
+        isRecordingFlow = true
+        micWarning = nil
+        micInputLevel = 0
+        isAudioRecordingActive = false
+        isRecordingMicMuted = false
+        cameraWarning = nil
+        refreshPagePrimaryColors()
+
+        // Ajusta resolução real do screencast para a qualidade escolhida (ex: 2x Retina).
+        engine.liveSetScreencastQuality(
+            scale: recordingQuality.scale,
+            jpegQuality: recordingQuality.jpegQuality
+        )
+
+        if !selectedCameraId.isEmpty {
+            if cameraRecorder != nil {
+                isWebcamActive = true
+            } else {
+                startWebcamCapture(deviceId: selectedCameraId, forRecording: true)
+            }
+        } else {
+            isWebcamActive = false
+            liveWebcamImage = nil
+        }
+
+        if !selectedMicId.isEmpty {
+            let deviceId = selectedMicId
+            let audioURL = sessionDirectory.appendingPathComponent("flow-audio-\(UUID().uuidString).m4a")
+            Task { @MainActor [weak self] in
+                let granted = await FlowAudioRecorder.requestPermission()
+                guard let self, self.isRecordingFlow else { return }
+                guard granted else {
+                    self.micWarning = FlowAudioError.permissionDenied.localizedDescription
+                    return
+                }
+                let recorder = FlowAudioRecorder()
+                do {
+                    try recorder.start(deviceId: deviceId, outputURL: audioURL) { [weak self] level in
+                        Task { @MainActor [weak self] in
+                            self?.micInputLevel = level
+                        }
+                    }
+                    self.audioRecorder = recorder
+                    self.isAudioRecordingActive = true
+                } catch {
+                    self.micWarning = error.localizedDescription
+                }
+            }
+        }
+
+        recordingTimerTask?.cancel()
+        recordingTimerTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard let self, self.isRecordingFlow else { return }
+                self.recordingElapsed = self.recordingTimestamp()
+            }
+        }
+    }
+
+    private func ingestRecordedFrame(jpegData: Data, cssSize: CGSize, currentUrl: String) {
+        let t = recordingTimestamp()
+        let minInterval = recordingQuality.minFrameInterval
+        let maxFrames = recordingQuality.maxBufferedFrames
+        if t - lastRecordedFrameTime >= minInterval && recPageFrames.count < maxFrames {
+            recPageFrames.append(RecordedPageFrame(timestamp: t, jpegData: jpegData, cssSize: cssSize))
+            lastRecordedFrameTime = t
+        }
+
+        if !currentUrl.isEmpty && currentUrl != "about:blank" && currentUrl != lastRecordedNavUrl {
+            let prevUrl = lastRecordedNavUrl
+            lastRecordedNavUrl = currentUrl
+            if t - lastRecordedNavStepTime >= 0.45 && currentUrl != prevUrl {
+                lastRecordedNavStepTime = t
+                let stepTitle = Self.routeTitle(for: currentUrl)
+                recSteps.append(
+                    RecordedFlowStep(
+                        id: UUID(),
+                        title: stepTitle,
+                        url: currentUrl,
+                        timestamp: t,
+                        kind: .navigation,
+                        clickCssPoint: nil,
+                        selector: nil,
+                        jpegData: jpegData,
+                        cssSize: cssSize,
+                        isIncluded: true
+                    )
+                )
+                recordedStepsCount = recSteps.count
+            }
+        }
+    }
+
+    func recordCursorSample(cssPoint: CGPoint, isVisible: Bool, isPressed: Bool) {
+        guard isRecordingFlow else { return }
+        let t = recordingTimestamp()
+        if isVisible && !isPressed && t - lastRecordedCursorTime < 0.032 {
+            return
+        }
+        lastRecordedCursorTime = t
+        recCursorSamples.append(
+            RecordedCursorSample(
+                timestamp: t,
+                cssPoint: cssPoint,
+                isVisible: isVisible,
+                isPressed: isPressed
+            )
+        )
+    }
+
+    func recordFlowClick(cssPoint: CGPoint) {
+        guard isRecordingFlow else { return }
+        let t = recordingTimestamp()
+        recClickEvents.append(RecordedClickEvent(timestamp: t, cssPoint: cssPoint))
+        recCursorSamples.append(
+            RecordedCursorSample(timestamp: t, cssPoint: cssPoint, isVisible: true, isPressed: true)
+        )
+
+        guard let jpeg = lastLiveFrameJpeg else { return }
+        let stepId = UUID()
+        let currentUrl = lastObservedLiveUrl.isEmpty ? urlText : lastObservedLiveUrl
+        let stepIndex = recSteps.count + 1
+        recSteps.append(
+            RecordedFlowStep(
+                id: stepId,
+                title: "Clique \(stepIndex)",
+                url: currentUrl,
+                timestamp: t,
+                kind: .click,
+                clickCssPoint: cssPoint,
+                selector: nil,
+                jpegData: jpeg,
+                cssSize: previewCssSize,
+                isIncluded: true
+            )
+        )
+        recordedStepsCount = recSteps.count
+
+        // Inspeciona o elemento clicado em background para nomear o passo e salvar o seletor.
+        let engineRef = self.engine
+        let x = Double(cssPoint.x)
+        let y = Double(cssPoint.y)
+        Task.detached { [weak self] in
+            guard let info = engineRef.liveInspectPoint(x: x, y: y) else { return }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                let cleanLabel = info.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let title = cleanLabel.isEmpty ? nil : "Clique em \"\(cleanLabel)\""
+                self.updateStepMetadata(id: stepId, title: title, selector: info.selector)
+            }
+        }
+
+        // Atualiza o thumbnail ~280ms após o clique para capturar o modal/estado resultante.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(280))
+            guard let self, let settled = self.lastLiveFrameJpeg else { return }
+            self.updateStepFrame(id: stepId, jpegData: settled)
+        }
+    }
+
+    func markManualFlowStep() {
+        guard isRecordingFlow, let jpeg = lastLiveFrameJpeg else { return }
+        let t = recordingTimestamp()
+        let currentUrl = lastObservedLiveUrl.isEmpty ? urlText : lastObservedLiveUrl
+        let num = recSteps.count + 1
+        recSteps.append(
+            RecordedFlowStep(
+                id: UUID(),
+                title: "Tela \(num)",
+                url: currentUrl,
+                timestamp: t,
+                kind: .manual,
+                clickCssPoint: nil,
+                selector: nil,
+                jpegData: jpeg,
+                cssSize: previewCssSize,
+                isIncluded: true
+            )
+        )
+        recordedStepsCount = recSteps.count
+    }
+
+    private func startWebcamCapture(deviceId: String, forRecording: Bool) {
+        guard cameraRecorder == nil else {
+            if forRecording { isWebcamActive = true }
+            return
+        }
+        cameraWarning = nil
+        Task { @MainActor [weak self] in
+            let granted = await FlowCameraRecorder.requestPermission()
+            guard let self else { return }
+            let stillWants = (self.toolbarActionMode == .record && !self.selectedCameraId.isEmpty && !self.showFlowReviewSheet)
+                || (self.isRecordingFlow && forRecording)
+            guard stillWants else { return }
+            guard granted else {
+                self.cameraWarning = FlowCameraError.permissionDenied.localizedDescription
+                return
+            }
+            guard self.cameraRecorder == nil else {
+                if self.isRecordingFlow { self.isWebcamActive = true }
+                return
+            }
+            let recorder = FlowCameraRecorder()
+            do {
+                try recorder.start(
+                    deviceId: deviceId,
+                    removeBackground: self.webcamConfig.shape == .cutout
+                ) { [weak self] image, jpegData in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        let allowStandby = self.toolbarActionMode == .record && !self.showFlowReviewSheet && !self.selectedCameraId.isEmpty
+                        guard allowStandby || (self.isRecordingFlow && self.isWebcamActive) else { return }
+                        self.liveWebcamImage = image
+                        if self.isRecordingFlow && self.isWebcamActive && self.recCameraFrames.count < 1200 {
+                            let t = self.recordingTimestamp()
+                            self.recCameraFrames.append(RecordedCameraFrame(timestamp: t, jpegData: jpegData))
+                        }
+                    }
+                }
+                self.cameraRecorder = recorder
+                self.isWebcamActive = self.isRecordingFlow ? true : !self.selectedCameraId.isEmpty
+            } catch {
+                self.cameraWarning = error.localizedDescription
+            }
+        }
+    }
+
+    func toggleRecordingWebcam() {
+        guard isRecordingFlow else { return }
+        if isWebcamActive {
+            cameraRecorder?.stop()
+            cameraRecorder = nil
+            isWebcamActive = false
+            liveWebcamImage = nil
+        } else {
+            isWebcamActive = true
+            let deviceId = selectedCameraId.isEmpty ? "default" : selectedCameraId
+            startWebcamCapture(deviceId: deviceId, forRecording: true)
+        }
+    }
+
+    func toggleRecordingMicMute() {
+        guard isRecordingFlow, let recorder = audioRecorder else { return }
+        isRecordingMicMuted.toggle()
+        recorder.setMuted(isRecordingMicMuted)
+        isAudioRecordingActive = !isRecordingMicMuted
+        if isRecordingMicMuted {
+            micInputLevel = 0
+        }
+    }
+
+    func stopFlowRecording() {
+        guard isRecordingFlow else { return }
+        recordingTimerTask?.cancel()
+        recordingTimerTask = nil
+        let duration = max(0.3, recordingTimestamp())
+        isRecordingFlow = false
+        isAudioRecordingActive = false
+        isRecordingMicMuted = false
+        isWebcamActive = false
+        liveWebcamImage = nil
+        micInputLevel = 0
+        recordingElapsed = duration
+
+        if let cam = cameraRecorder {
+            cam.stop()
+            cameraRecorder = nil
+        }
+
+        // Restaura preview ao vivo leve após finalizar a gravação.
+        if isLiveActive {
+            engine.liveSetScreencastQuality(scale: 1.0, jpegQuality: 82)
+        }
+
+        if let jpeg = lastLiveFrameJpeg, recPageFrames.isEmpty {
+            recPageFrames.append(RecordedPageFrame(timestamp: 0, jpegData: jpeg, cssSize: previewCssSize))
+        }
+
+        let startedAt = recordingStartedAtDate
+        let cssSize = previewCssSize
+        let baseUrl = lastObservedLiveUrl.isEmpty ? urlText : lastObservedLiveUrl
+        let theme = previewTheme
+        let presetId = previewPresetId
+        let colors = pagePrimaryColors
+        let frames = recPageFrames
+        let camFrames = recCameraFrames
+        let cursors = recCursorSamples
+        let clicks = recClickEvents
+        let steps = recSteps
+        let recorder = audioRecorder
+        audioRecorder = nil
+
+        if let recorder {
+            Task { @MainActor [weak self] in
+                let savedAudioURL = await recorder.stop()
+                guard let self else { return }
+                let session = RecordedFlowSession(
+                    startedAt: startedAt,
+                    duration: duration,
+                    cssSize: cssSize,
+                    baseUrl: baseUrl,
+                    theme: theme,
+                    presetId: presetId,
+                    pageColors: colors,
+                    audioURL: savedAudioURL,
+                    transcript: [],
+                    pageFrames: frames,
+                    cameraFrames: camFrames,
+                    cursorSamples: cursors,
+                    clickEvents: clicks,
+                    steps: steps
+                )
+                self.lastRecordedFlow = session
+                self.showFlowReviewSheet = true
+            }
+        } else {
+            let session = RecordedFlowSession(
+                startedAt: startedAt,
+                duration: duration,
+                cssSize: cssSize,
+                baseUrl: baseUrl,
+                theme: theme,
+                presetId: presetId,
+                pageColors: colors,
+                audioURL: nil,
+                transcript: [],
+                pageFrames: frames,
+                cameraFrames: camFrames,
+                cursorSamples: cursors,
+                clickEvents: clicks,
+                steps: steps
+            )
+            lastRecordedFlow = session
+            showFlowReviewSheet = true
+        }
+    }
+
+    func updateRecordedTranscript(_ segments: [TranscriptSegment]) {
+        guard var flow = lastRecordedFlow else { return }
+        flow.transcript = segments
+        lastRecordedFlow = flow
+    }
+
+    private func updateStepMetadata(id: UUID, title: String?, selector: String?) {
+        if let idx = recSteps.firstIndex(where: { $0.id == id }) {
+            if let title { recSteps[idx].title = title }
+            if let selector { recSteps[idx].selector = selector }
+        }
+        if var flow = lastRecordedFlow, let idx = flow.steps.firstIndex(where: { $0.id == id }) {
+            if let title { flow.steps[idx].title = title }
+            if let selector { flow.steps[idx].selector = selector }
+            lastRecordedFlow = flow
+        }
+    }
+
+    private func updateStepFrame(id: UUID, jpegData: Data) {
+        if let idx = recSteps.firstIndex(where: { $0.id == id }) {
+            recSteps[idx].jpegData = jpegData
+        }
+        if var flow = lastRecordedFlow, let idx = flow.steps.firstIndex(where: { $0.id == id }) {
+            flow.steps[idx].jpegData = jpegData
+            lastRecordedFlow = flow
+        }
+    }
+
+    private static func routeTitle(for rawUrl: String) -> String {
+        guard let url = URL(string: rawUrl) else { return "Navegação" }
+        let path = url.path
+        if path.isEmpty || path == "/" {
+            return url.host ?? "Início"
+        }
+        return path
+    }
+
+    func addFlowStepsToGallery(
+        steps: [RecordedFlowStep],
+        includePointer: Bool,
+        pointerConfig: PointerConfig
+    ) {
+        let included = steps.filter(\.isIncluded)
+        guard !included.isEmpty else { return }
+        let baseUrl = lastRecordedFlow?.baseUrl ?? urlText
+        guard let runDir = makeRunDirectory(for: baseUrl) else {
+            errorMessage = "Não foi possível criar a pasta da sessão para os prints do fluxo."
+            return
+        }
+        lastRunDirectory = runDir
+
+        let theme = lastRecordedFlow?.theme ?? previewTheme
+        let presetId = lastRecordedFlow?.presetId ?? previewPresetId
+        let scaleValue = scale
+        let capturedUrl = baseUrl
+
+        Task.detached { [weak self] in
+            var created: [StudioShot] = []
+            for (idx, step) in included.enumerated() {
+                let slug = FlowExporter.slugify(step.title)
+                let filename = String(format: "%02d-%@.png", idx + 1, slug)
+                let thumbName = String(format: "%02d-%@.thumb.jpg", idx + 1, slug)
+                let outURL = runDir.appendingPathComponent(filename)
+                let thumbURL = runDir.appendingPathComponent(thumbName)
+                if let result = try? FlowExporter.writeStepPNG(
+                    step: step,
+                    includePointer: includePointer,
+                    pointerConfig: pointerConfig,
+                    outputURL: outURL,
+                    thumbURL: thumbURL
+                ) {
+                    created.append(
+                        StudioShot(
+                            filename: filename,
+                            filePath: outURL.path,
+                            thumbnailPath: thumbURL.path,
+                            mime: "image/png",
+                            presetId: presetId,
+                            theme: theme,
+                            scale: scaleValue,
+                            cssWidth: UInt32(max(1, Int(step.cssSize.width.rounded()))),
+                            cssHeight: UInt32(max(1, Int(step.cssSize.height.rounded()))),
+                            pixelWidth: UInt32(max(1, result.pixelWidth)),
+                            pixelHeight: UInt32(max(1, result.pixelHeight)),
+                            bytesLen: result.bytesLen,
+                            elapsedMs: 0
+                        )
+                    )
+                }
+            }
+
+            let finalShots = created
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                if !finalShots.isEmpty {
+                    self.shots.append(contentsOf: finalShots)
+                    self.lastCapturedUrl = capturedUrl
+                    if !capturedUrl.isEmpty && !self.capturedUrls.contains(capturedUrl) {
+                        self.capturedUrls.append(capturedUrl)
+                    }
+                    self.hasUnsavedShots = true
+                    self.showFlowReviewSheet = false
+                    self.showCapturesOverlay = true
+                }
+            }
+        }
+    }
+
+    func saveFlowStepsToFolder(
+        steps: [RecordedFlowStep],
+        includePointer: Bool,
+        pointerConfig: PointerConfig
+    ) {
+        let included = steps.filter(\.isIncluded)
+        guard !included.isEmpty else { return }
+
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Salvar prints"
+        panel.message = "Escolha a pasta onde salvar as telas do fluxo"
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+
+        Task.detached { [weak self] in
+            var savedCount = 0
+            for (idx, step) in included.enumerated() {
+                let slug = FlowExporter.slugify(step.title)
+                let filename = String(format: "%02d-%@.png", idx + 1, slug)
+                let outURL = folder.appendingPathComponent(filename)
+                if (try? FlowExporter.writeStepPNG(
+                    step: step,
+                    includePointer: includePointer,
+                    pointerConfig: pointerConfig,
+                    outputURL: outURL,
+                    thumbURL: nil
+                )) != nil {
+                    savedCount += 1
+                }
+            }
+            let count = savedCount
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                if count > 0 {
+                    self.statusText = "\(count) telas salvas"
+                    NSWorkspace.shared.activateFileViewerSelecting([folder])
+                }
+            }
+        }
     }
 
     func reloadPreview() {

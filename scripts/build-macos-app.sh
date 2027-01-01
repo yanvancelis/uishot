@@ -56,6 +56,12 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
   <true/>
   <key>NSHumanReadableCopyright</key>
   <string>Copyright © 2026 Yan Vancelis. Licença GNU GPL v3.0.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>O uishot precisa da câmera para exibir sua webcam durante a gravação de fluxos.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>O uishot precisa do microfone para gravar sua narração durante a captura de fluxos.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>O uishot usa o reconhecimento de fala local do macOS para transcrever sua narração em legendas e roteiro.</string>
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
 </dict>

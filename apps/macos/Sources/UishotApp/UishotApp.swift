@@ -120,6 +120,82 @@ struct UishotApp: App {
                 }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
 
+                Button(vm.isRecordingFlow ? "Parar Gravação de Fluxo" : "Gravar Fluxo (Prints + GIF)") {
+                    if vm.isRecordingFlow {
+                        vm.stopFlowRecording()
+                    } else {
+                        vm.startFlowRecording()
+                    }
+                }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(!vm.isLiveActive && !vm.isRecordingFlow)
+
+                Button("Marcar Tela no Fluxo") {
+                    vm.markManualFlowStep()
+                }
+                .keyboardShortcut("k", modifiers: [.command])
+                .disabled(!vm.isRecordingFlow)
+
+                Menu("Microfone do Fluxo") {
+                    Button {
+                        vm.selectMic(id: "")
+                    } label: {
+                        Label("Sem áudio", systemImage: vm.selectedMicId.isEmpty ? "checkmark" : "")
+                    }
+
+                    Button {
+                        vm.selectMic(id: "default")
+                    } label: {
+                        Label("Microfone padrão", systemImage: vm.selectedMicId == "default" ? "checkmark" : "")
+                    }
+
+                    if !vm.audioInputDevices.isEmpty {
+                        Divider()
+                        ForEach(vm.audioInputDevices) { device in
+                            Button {
+                                vm.selectMic(id: device.id)
+                            } label: {
+                                Label(device.name, systemImage: vm.selectedMicId == device.id ? "checkmark" : "")
+                            }
+                        }
+                    }
+
+                    Divider()
+                    Button("Atualizar microfones") {
+                        vm.refreshAudioInputDevices()
+                    }
+                }
+
+                Menu("Câmera do Fluxo") {
+                    Button {
+                        vm.selectCamera(id: "")
+                    } label: {
+                        Label("Desligada", systemImage: vm.selectedCameraId.isEmpty ? "checkmark" : "")
+                    }
+
+                    Button {
+                        vm.selectCamera(id: "default")
+                    } label: {
+                        Label("Câmera padrão", systemImage: vm.selectedCameraId == "default" ? "checkmark" : "")
+                    }
+
+                    if !vm.cameraInputDevices.isEmpty {
+                        Divider()
+                        ForEach(vm.cameraInputDevices) { device in
+                            Button {
+                                vm.selectCamera(id: device.id)
+                            } label: {
+                                Label(device.name, systemImage: vm.selectedCameraId == device.id ? "checkmark" : "")
+                            }
+                        }
+                    }
+
+                    Divider()
+                    Button("Atualizar câmeras") {
+                        vm.refreshCameraInputDevices()
+                    }
+                }
+
                 Divider()
 
                 Button {

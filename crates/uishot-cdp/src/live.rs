@@ -20,6 +20,13 @@ use crate::protocol::CdpConnection;
 use crate::CdpError;
 
 #[derive(Debug, Clone)]
+pub struct PointInspection {
+    pub label: Option<String>,
+    pub selector: Option<String>,
+    pub tag: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct LiveFrame {
     pub data: Vec<u8>,
     pub css_width: u32,
@@ -32,6 +39,8 @@ pub struct LiveFrame {
 struct LiveViewportState {
     width: u32,
     height: u32,
+    scale: f64,
+    jpeg_quality: u8,
     mobile: bool,
     theme: PrintTheme,
     current_url: String,
@@ -165,6 +174,8 @@ impl LiveSession {
         let state = Arc::new(Mutex::new(LiveViewportState {
             width,
             height,
+            scale: 1.0,
+            jpeg_quality: 82,
             mobile,
             theme,
             current_url: url.to_string(),
@@ -270,14 +281,22 @@ impl LiveSession {
             op_lock: Arc::new(Mutex::new(())),
         };
 
-        session.start_screencast(width, height).await?;
+        session.start_screencast(width, height, 1.0, 82).await?;
         if !url.is_empty() && url != "about:blank" {
             session.navigate(url).await?;
         }
         Ok(session)
     }
 
-    async fn start_screencast(&self, width: u32, height: u32) -> Result<(), CdpError> {
+    async fn start_screencast(
+        &self,
+        width: u32,
+        height: u32,
+        scale: f64,
+        jpeg_quality: u8,
+    ) -> Result<(), CdpError> {
+        let max_w = ((width as f64) * scale).round() as u32;
+        let max_h = ((height as f64) * scale).round() as u32;
         let _ = self
             .conn
             .send(
@@ -285,9 +304,9 @@ impl LiveSession {
                 "Page.startScreencast",
                 json!({
                     "format": "jpeg",
-                    "quality": 82,
-                    "maxWidth": width.clamp(240, 3840),
-                    "maxHeight": height.clamp(240, 3840),
+                    "quality": jpeg_quality.clamp(60, 98),
+                    "maxWidth": max_w.clamp(240, 3840),
+                    "maxHeight": max_h.clamp(240, 3840),
                     "everyNthFrame": 1,
                 }),
                 Duration::from_secs(10),
@@ -423,12 +442,12 @@ impl LiveSession {
     }
 
     pub async fn resize(&self, width: u32, height: u32, mobile: bool) -> Result<(), CdpError> {
-        let theme = {
+        let (theme, scale, jpeg_quality) = {
             let mut st = self.state.lock().await;
             st.width = width;
             st.height = height;
             st.mobile = mobile;
-            st.theme
+            (st.theme, st.scale, st.jpeg_quality)
         };
         configure_emulation(
             &self.conn,
@@ -436,7 +455,7 @@ impl LiveSession {
             EmulationConfig {
                 width,
                 height,
-                scale: 1.0,
+                scale,
                 mobile,
                 theme,
             },
@@ -444,15 +463,23 @@ impl LiveSession {
         )
         .await?;
         self.stop_screencast().await;
-        self.start_screencast(width, height).await?;
+        self.start_screencast(width, height, scale, jpeg_quality)
+            .await?;
         Ok(())
     }
 
-    pub async fn set_theme(&self, theme: PrintTheme) -> Result<(), CdpError> {
-        let (w, h, mobile) = {
+    pub async fn set_screencast_quality(
+        &self,
+        scale: f64,
+        jpeg_quality: u8,
+    ) -> Result<(), CdpError> {
+        let clamped_scale = scale.clamp(1.0, 2.0);
+        let clamped_quality = jpeg_quality.clamp(60, 98);
+        let (w, h, mobile, theme) = {
             let mut st = self.state.lock().await;
-            st.theme = theme;
-            (st.width, st.height, st.mobile)
+            st.scale = clamped_scale;
+            st.jpeg_quality = clamped_quality;
+            (st.width, st.height, st.mobile, st.theme)
         };
         configure_emulation(
             &self.conn,
@@ -460,7 +487,32 @@ impl LiveSession {
             EmulationConfig {
                 width: w,
                 height: h,
-                scale: 1.0,
+                scale: clamped_scale,
+                mobile,
+                theme,
+            },
+            None,
+        )
+        .await?;
+        self.stop_screencast().await;
+        self.start_screencast(w, h, clamped_scale, clamped_quality)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_theme(&self, theme: PrintTheme) -> Result<(), CdpError> {
+        let (w, h, mobile, scale) = {
+            let mut st = self.state.lock().await;
+            st.theme = theme;
+            (st.width, st.height, st.mobile, st.scale)
+        };
+        configure_emulation(
+            &self.conn,
+            &self.session_id,
+            EmulationConfig {
+                width: w,
+                height: h,
+                scale,
                 mobile,
                 theme,
             },
@@ -553,6 +605,219 @@ impl LiveSession {
             )
             .await;
         Ok(())
+    }
+
+    pub async fn inspect_point(&self, x: f64, y: f64) -> Option<PointInspection> {
+        let expression = format!(
+            r#"(() => {{
+                const raw = document.elementFromPoint({x}, {y});
+                if (!raw) return null;
+                const el = raw.closest('a,button,[role="button"],[role="tab"],[role="menuitem"],input,select,textarea,label,[data-testid]') || raw;
+                const tag = (el.tagName || '').toLowerCase();
+                const clean = (s) => (s || '').replace(/\s+/g, ' ').trim().slice(0, 48);
+                const label = clean(el.getAttribute && el.getAttribute('aria-label'))
+                    || clean(el.getAttribute && el.getAttribute('title'))
+                    || clean(el.getAttribute && el.getAttribute('placeholder'))
+                    || clean(el.innerText || el.textContent || '')
+                    || clean(el.value || '');
+                const esc = (v) => String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+                let selector = '';
+                const testId = el.getAttribute && el.getAttribute('data-testid');
+                if (testId) {{
+                    selector = '[data-testid="' + esc(testId) + '"]';
+                }} else if (el.id) {{
+                    selector = '#' + (window.CSS && CSS.escape ? CSS.escape(el.id) : el.id);
+                }} else if (el.getAttribute && el.getAttribute('aria-label')) {{
+                    selector = tag + '[aria-label="' + esc(clean(el.getAttribute('aria-label'))) + '"]';
+                }} else {{
+                    const parts = [];
+                    let cur = el;
+                    for (let i = 0; i < 3 && cur && cur.tagName; i++) {{
+                        let part = cur.tagName.toLowerCase();
+                        if (typeof cur.className === 'string') {{
+                            const cls = cur.className.split(/\s+/).filter(Boolean).slice(0, 2);
+                            if (cls.length) part += '.' + cls.join('.');
+                        }}
+                        parts.unshift(part);
+                        cur = cur.parentElement;
+                    }}
+                    selector = parts.join(' > ');
+                }}
+                return {{ label: label || null, selector: selector || null, tag: tag || null }};
+            }})()"#,
+            x = x,
+            y = y
+        );
+
+        let res = self
+            .conn
+            .send(
+                Some(&self.session_id),
+                "Runtime.evaluate",
+                json!({
+                    "expression": expression,
+                    "returnByValue": true,
+                }),
+                Duration::from_millis(1500),
+                None,
+            )
+            .await
+            .ok()?;
+
+        let val = res.get("result")?.get("value")?;
+        if val.is_null() {
+            return None;
+        }
+
+        Some(PointInspection {
+            label: val.get("label").and_then(Value::as_str).map(ToString::to_string),
+            selector: val
+                .get("selector")
+                .and_then(Value::as_str)
+                .map(ToString::to_string),
+            tag: val.get("tag").and_then(Value::as_str).map(ToString::to_string),
+        })
+    }
+
+    pub async fn extract_primary_colors(&self) -> Vec<String> {
+        let expression = r#"(() => {
+            const scores = new Map();
+            const toHex = (r, g, b) => '#' + [r, g, b]
+                .map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0'))
+                .join('').toUpperCase();
+            const parseColor = (raw) => {
+                if (!raw) return null;
+                const s = String(raw).trim();
+                if (!s || s === 'transparent' || s === 'inherit' || s === 'currentcolor') return null;
+                let m = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+                if (m) {
+                    let h = m[1];
+                    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+                    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), 1];
+                }
+                m = s.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+))?\s*\)/i);
+                if (m) {
+                    const a = m[4] === undefined ? 1 : parseFloat(m[4]);
+                    if (Number.isNaN(a) || a < 0.35) return null;
+                    return [parseFloat(m[1]), parseFloat(m[2]), parseFloat(m[3]), a];
+                }
+                return null;
+            };
+            const addColor = (raw, weight) => {
+                const c = parseColor(raw);
+                if (!c) return;
+                const [r, g, b] = c;
+                const max = Math.max(r, g, b);
+                const min = Math.min(r, g, b);
+                const chroma = max - min;
+                const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                // Ignora brancos, pretos e cinzas neutros sem saturação
+                if (chroma < 26 || lum > 244 || lum < 18) return;
+                const hex = toHex(r, g, b);
+                scores.set(hex, (scores.get(hex) || 0) + weight * (1 + chroma / 255));
+            };
+
+            // 1. Meta theme-color
+            document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
+                addColor(m.getAttribute('content'), 10);
+            });
+
+            // 2. CSS custom properties semânticas (mesma origem)
+            try {
+                const sheets = Array.from(document.styleSheets || []);
+                for (const sheet of sheets) {
+                    let rules;
+                    try {
+                        rules = sheet.cssRules;
+                    } catch {
+                        continue;
+                    }
+                    if (!rules) continue;
+                    const limit = Math.min(rules.length, 150);
+                    for (let i = 0; i < limit; i++) {
+                        const style = rules[i] && rules[i].style;
+                        if (!style) continue;
+                        for (let j = 0; j < style.length; j++) {
+                            const prop = style[j];
+                            if (!prop.startsWith('--')) continue;
+                            if (/primary|brand|accent/i.test(prop)) {
+                                addColor(style.getPropertyValue(prop), 8);
+                            }
+                        }
+                    }
+                }
+            } catch {}
+
+            // 3. Botões e CTAs visíveis
+            const ctas = Array.from(document.querySelectorAll('button,[role="button"],a[class*="btn"],a[class*="button"],input[type="submit"]')).slice(0, 60);
+            for (const el of ctas) {
+                const rect = el.getBoundingClientRect();
+                if (rect.width < 12 || rect.height < 12) continue;
+                const cs = getComputedStyle(el);
+                addColor(cs.backgroundColor, 5);
+                addColor(cs.borderColor, 1.5);
+            }
+
+            // 4. Links, badges e ícones SVG visíveis
+            const accents = Array.from(document.querySelectorAll('a,[class*="badge"],[class*="tag"],svg')).slice(0, 80);
+            for (const el of accents) {
+                const rect = el.getBoundingClientRect();
+                if (rect.width < 8 || rect.height < 8) continue;
+                const cs = getComputedStyle(el);
+                if (el.tagName.toLowerCase() === 'svg') {
+                    addColor(cs.fill, 2);
+                } else {
+                    addColor(cs.color, 2.2);
+                    addColor(cs.backgroundColor, 2.5);
+                }
+            }
+
+            const hexToRgb = (h) => [
+                parseInt(h.slice(1, 3), 16),
+                parseInt(h.slice(3, 5), 16),
+                parseInt(h.slice(5, 7), 16),
+            ];
+            const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+            const sorted = Array.from(scores.entries()).sort((a, b) => b[1] - a[1]);
+            const picked = [];
+            for (const [hex] of sorted) {
+                const rgb = hexToRgb(hex);
+                if (picked.every((p) => dist(hexToRgb(p), rgb) >= 42)) {
+                    picked.push(hex);
+                    if (picked.length >= 6) break;
+                }
+            }
+            return picked;
+        })()"#;
+
+        let Ok(res) = self
+            .conn
+            .send(
+                Some(&self.session_id),
+                "Runtime.evaluate",
+                json!({
+                    "expression": expression,
+                    "returnByValue": true,
+                }),
+                Duration::from_millis(1500),
+                None,
+            )
+            .await
+        else {
+            return Vec::new();
+        };
+
+        res.get("result")
+            .and_then(|r| r.get("value"))
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub async fn export_cookies(&self) -> Vec<CookieInput> {
@@ -694,20 +959,26 @@ impl LiveSession {
         }
 
         // Restaura viewport e retoma o screencast do preview.
+        let (orig_scale, orig_quality) = {
+            let st = self.state.lock().await;
+            (st.scale, st.jpeg_quality)
+        };
         let _ = configure_emulation(
             &self.conn,
             &self.session_id,
             EmulationConfig {
                 width: orig_w,
                 height: orig_h,
-                scale: 1.0,
+                scale: orig_scale,
                 mobile: orig_mobile,
                 theme: orig_theme,
             },
             None,
         )
         .await;
-        let _ = self.start_screencast(orig_w, orig_h).await;
+        let _ = self
+            .start_screencast(orig_w, orig_h, orig_scale, orig_quality)
+            .await;
 
         let elapsed_ms = started.elapsed().as_millis() as u64;
         if let Some(err) = capture_err {

@@ -16,7 +16,7 @@ pub use download::{
     current_cft_platform, download_chrome_for_testing, find_managed_browser, managed_browser_dir,
     DownloadProgress,
 };
-pub use live::{LiveFrame, LiveSession};
+pub use live::{LiveFrame, LiveSession, PointInspection};
 pub use localhost::{discover_localhost_services, LocalhostService};
 
 #[derive(Debug, thiserror::Error)]
