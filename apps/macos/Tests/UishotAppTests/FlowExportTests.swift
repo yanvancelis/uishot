@@ -282,3 +282,20 @@ final class TranscriptExporterTests: XCTestCase {
         XCTAssertNil(SubtitleOverlayRenderer.activeText(in: segments, at: 3.5), "legenda vazia não aparece")
     }
 }
+
+final class FlowTranscriptErrorTests: XCTestCase {
+    func testOnDeviceUnavailableMessageExplainsPrivacyGuarantee() throws {
+        let message = try XCTUnwrap(FlowTranscriptError.onDeviceUnavailable.errorDescription)
+        XCTAssertTrue(message.contains("nunca envia áudio"))
+        XCTAssertTrue(message.contains("Ditado"))
+    }
+
+    func testAllTranscriptErrorsHaveMessages() {
+        let errors: [FlowTranscriptError] = [
+            .permissionDenied, .recognizerUnavailable, .onDeviceUnavailable, .emptyAudio, .failed("x"),
+        ]
+        for error in errors {
+            XCTAssertFalse((error.errorDescription ?? "").isEmpty)
+        }
+    }
+}

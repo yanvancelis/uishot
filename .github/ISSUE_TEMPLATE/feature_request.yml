@@ -1,0 +1,41 @@
+name: Sugerir uma funcionalidade
+description: Uma ideia ou melhoria para o uishot.
+title: "[Ideia] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Qual problema você quer resolver?
+      description: Conte o contexto e o que hoje é difícil ou manual.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Como imagina a solução?
+      description: Comportamento esperado no app e/ou na CLI.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternativas consideradas
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área
+      options:
+        - Captura de prints (lote, dispositivos, temas)
+        - CLI
+        - Gravação de fluxos / edição / exportação
+        - Instalação / atualização
+        - Outra
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribuição
+      options:
+        - label: Posso ajudar a implementar ou testar.

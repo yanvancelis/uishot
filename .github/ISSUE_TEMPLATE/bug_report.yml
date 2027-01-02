@@ -1,0 +1,63 @@
+name: Relatar um bug
+description: Algo não funciona como esperado no app para macOS ou na CLI.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por relatar! Para vulnerabilidades de segurança, **não** use este formulário: veja o [SECURITY.md](https://github.com/yanvancelis/uishot/security/policy).
+  - type: dropdown
+    id: component
+    attributes:
+      label: Onde aconteceu?
+      options:
+        - App para macOS
+        - CLI (uishot)
+        - Instalação / atualização
+        - Não sei
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: O que aconteceu?
+      description: Descreva o problema e o que você esperava que acontecesse.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Passos para reproduzir
+      placeholder: |
+        1. Abrir o uishot
+        2. Informar a URL ...
+        3. Clicar em ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versão do uishot
+      description: Veja em "Sobre o uishot" ou com `uishot --version`.
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: Versão do macOS e chip
+      placeholder: "macOS 15.2, Apple M2"
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Navegador usado na captura
+      description: Chrome for Testing integrado, Google Chrome, Edge, Brave etc. (`uishot doctor` ajuda).
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, saída do terminal ou capturas de tela
+      description: Remova URLs, cookies e dados sensíveis antes de colar.
+      render: shell

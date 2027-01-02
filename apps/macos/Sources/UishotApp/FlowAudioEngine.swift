@@ -346,6 +346,7 @@ enum TranscriptLocale: String, CaseIterable, Identifiable, Sendable {
 enum FlowTranscriptError: LocalizedError {
     case permissionDenied
     case recognizerUnavailable
+    case onDeviceUnavailable
     case emptyAudio
     case failed(String)
 
@@ -355,6 +356,8 @@ enum FlowTranscriptError: LocalizedError {
             return "Permissão de reconhecimento de fala negada. Libere em Ajustes do Sistema, Privacidade e Segurança, Reconhecimento de Fala."
         case .recognizerUnavailable:
             return "Reconhecimento de fala indisponível neste macOS para o idioma selecionado."
+        case .onDeviceUnavailable:
+            return "A transcrição local não está disponível para este idioma neste Mac. Para proteger sua privacidade, o uishot nunca envia áudio para servidores da Apple. Baixe o idioma em Ajustes do Sistema, Teclado, Ditado, ou escolha outro idioma."
         case .emptyAudio:
             return "Nenhuma fala foi detectada no áudio gravado."
         case .failed(let message):
@@ -392,9 +395,12 @@ enum FlowTranscriber {
         let request = SFSpeechURLRecognitionRequest(url: audioURL)
         request.shouldReportPartialResults = false
         request.addsPunctuation = true
-        if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = true
+        // A narração nunca sai do Mac: sem suporte local para o idioma, a transcrição é recusada
+        // em vez de cair silenciosamente no reconhecimento em servidores da Apple.
+        guard recognizer.supportsOnDeviceRecognition else {
+            throw FlowTranscriptError.onDeviceUnavailable
         }
+        request.requiresOnDeviceRecognition = true
 
         return try await withCheckedThrowingContinuation { cont in
             var resumed = false
