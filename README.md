@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/yanvancelis/uishot/actions/workflows/ci.yml/badge.svg)](https://github.com/yanvancelis/uishot/actions/workflows/ci.yml)
 
-**Capture interfaces de sites e de `localhost` por URL, em lote, em vários dispositivos e nos temas claro e escuro, pelo app nativo para macOS ou pela CLI.**
+**Faça capturas de interfaces de aplicações web em produção e em `localhost`, em lote, em vários endpoints e nos temas claro e escuro, pelo app nativo para macOS ou pela CLI.**
 
 <!--
   Espaço reservado para o GIF ou screenshot principal (hero).
@@ -10,24 +10,24 @@
   ![uishot capturando uma página em vários dispositivos e temas](docs/images/hero.gif)
 -->
 
-Informe uma URL (ou escolha um servidor `localhost` detectado automaticamente), selecione os dispositivos (celular, tablet, desktop, formatos para redes sociais) e os temas, e o uishot entrega todas as capturas de uma só vez, em PNG ou WebP, prontas em um ZIP. Tudo roda em paralelo sobre um Chromium real, com páginas inteiras, resolução personalizada e abertura de modais antes do print. A mesma engine está disponível na CLI (`uishot capture`), ideal para scripts e rotinas de design e engenharia.
+Digite um endereço online ou localhost, selecione os dispositivos (celular, tablet, desktop, formatos para redes sociais) e os temas, e o uishot entrega todas as capturas de uma só vez, em PNG ou WebP, prontas em um ZIP e organizadas dentro da interface. Tudo roda em paralelo sobre um Chromium real, com páginas inteiras, resolução personalizada e abertura de modais antes do print. A mesma engine está disponível na CLI (`uishot capture`), ideal para scripts e rotinas agênticas.
 
-Como complemento, o app para macOS também grava fluxos de navegação em MP4 ou GIF, com edição, narração e webcam, e captura telas e janelas do seu Mac.
+Como complemento, o app para macOS também grava fluxos de navegação em MP4 ou GIF, com edição, narração e webcam, permitindo também a captura telas e janelas do seu Mac.
 
 ## Por que existe
 
-O uishot nasceu de uma necessidade real do autor, [Yan Vancelis](https://github.com/yanvancelis), product designer: gerar capturas das interfaces de sites e de `localhost` em vários dispositivos e temas sem refazer print por print. Começou com o nome **Print Studio** e evoluiu para uma ferramenta nativa. Foi construído com assistência de IA agêntica, com a curadoria de produto e os testes feitos pelo próprio autor. Por isso o código é aberto: qualquer pessoa pode revisar, questionar e melhorar.
+O uishot nasceu de uma necessidade real minha enquanto product designer: gerar capturas das interfaces de sites e de `localhost` para vários dispositivos e temas, com alta qualidade e sem precisar fazer print a print. Começou com o nome **Print Studio**, evoluindo posteriormente para esta ferramenta nativa. Foi construído com assistência de IA agêntica, com a curadoria de produto e os testes feitos pelo próprio autor. Por isso o código é aberto: qualquer pessoa pode revisar, questionar e melhorar.
 
 ## O que o uishot entrega
 
 ### Captura de prints e preview ao vivo
-- **Vários dispositivos em um clique:** gere capturas de celular, tablet, desktop, janela atual e formatos sociais ao mesmo tempo, tudo em uma única rodada.
-- **Tema claro e escuro juntos:** veja e salve as duas versões da mesma página sem trocar configurações manualmente.
-- **Preview ao vivo Retina 2x e interativo:** navegue no site dentro do próprio app, faça login, abra menus ou modais e capture exatamente o estado que está na tela, sem recarregar a página.
-- **Detecção automática de `localhost`:** a tela inicial exibe servidores locais em execução com ícone de terminal para abrir com um clique.
+- **Vários dispositivos em um clique:** gere capturas de celular, tablet, desktop ou a visão atual, tudo em uma única rodada.
+- **Tema claro e escuro juntos:** Quando houver temas claros e escuros, você pode realizar o print nas duas versões, sem trocar configurações manualmente.
+- **Navegador integrado:** navegue no site dentro do próprio app, faça login, abra menus ou modais e capture exatamente o estado que está na tela, sem recarregar a página.
+- **Detecção automática de projetos em `localhost`:** A tela inicial exibe servidores locais em execução para abertura rápida com um clique.
 - **Só o que aparece ou a página inteira:** por padrão o uishot captura exatamente a área visível da tela, com opção de ativar a página inteira verticalmente quando precisar.
 - **Resolução personalizada e escala automática:** defina largura e altura, escolha proporções prontas (`Livre`, `16:9`, `4:3`, `1:1`, `4:5`, `9:16`) e deixe o app ajustar a escala (`1x`, `2x` ou `3x`).
-- **Captura de Menus em Lote (opcional):** acessível pelo menu `Captura`, mapeia rotas internas de sites e SPAs para capturar várias telas em sequência.
+- **Captura de Menus em Lote (beta e opcional):** Acessível pelo menu `Captura`, mapeia rotas internas de sites e SPAs para capturar várias telas em sequência.
 
 ### Dois canais de captura e gravação de fluxos
 - **Navegador integrado ou Tela e Janela do macOS:** alterne o canal de captura direto na barra superior. No modo desktop (`ScreenCaptureKit`, macOS 14+), um seletor visual lista todas as telas e janelas abertas com busca e filtros (`Todos`, `Telas`, `Janelas`).
