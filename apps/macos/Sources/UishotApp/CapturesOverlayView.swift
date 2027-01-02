@@ -33,10 +33,10 @@ struct CapturesOverlayView: View {
 
     var body: some View {
         ZStack {
-            // Fundo fullscreen translúcido escurecido sobre todo o app
+            // Fundo fullscreen translúcido adaptativo sobre todo o app
             Rectangle()
                 .fill(.ultraThinMaterial)
-                .overlay(Color.black.opacity(0.45))
+                .overlay(Color.uishotOverlayBackdrop)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -51,7 +51,7 @@ struct CapturesOverlayView: View {
                 headerView
 
                 Divider()
-                    .overlay(Color.white.opacity(0.12))
+                    .overlay(Color.uishotBorder)
 
                 // Prints apresentados diretamente sobre o overlay com scroll vertical
                 // e estágio expandido inline ao clicar em um print.
@@ -61,7 +61,7 @@ struct CapturesOverlayView: View {
                             ProgressView()
                             Text("Capturando páginas…")
                                 .font(.system(size: 13))
-                                .foregroundStyle(.white.opacity(0.75))
+                                .foregroundStyle(Color.uishotInkSecondary)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
@@ -117,7 +117,6 @@ struct CapturesOverlayView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .environment(\.colorScheme, .dark)
         }
         .onChange(of: vm.shots.count) { _, _ in
             if let id = expandedShotId, !vm.shots.contains(where: { $0.id == id }) {
@@ -142,12 +141,12 @@ struct CapturesOverlayView: View {
 
                 Text(shotCardTitle(for: shot, vm: vm))
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.uishotInk)
                     .lineLimit(1)
 
                 Text("· \(shot.displayTheme) · \(shot.scale)x · \(shot.formattedSize)")
                     .font(.system(size: 12.5))
-                    .foregroundStyle(.white.opacity(0.68))
+                    .foregroundStyle(Color.uishotInkSecondary)
                     .monospacedDigit()
                     .lineLimit(1)
 
@@ -188,9 +187,9 @@ struct CapturesOverlayView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(Color.uishotInk)
                         .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.white.opacity(0.14)))
+                        .background(Circle().fill(Color.uishotSubtleFill))
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.escape, modifiers: [])
@@ -202,12 +201,12 @@ struct CapturesOverlayView: View {
             HStack(spacing: 10) {
                 Text("\(vm.shots.count) \(vm.shots.count == 1 ? "captura" : "capturas")")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.uishotInk)
 
                 if !vm.sessionSubtitle.isEmpty {
                     Text("· \(vm.sessionSubtitle)")
                         .font(.system(size: 12.5))
-                        .foregroundStyle(.white.opacity(0.68))
+                        .foregroundStyle(Color.uishotInkSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -243,9 +242,9 @@ struct CapturesOverlayView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(Color.uishotInk)
                         .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.white.opacity(0.14)))
+                        .background(Circle().fill(Color.uishotSubtleFill))
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.escape, modifiers: [])
@@ -337,7 +336,7 @@ struct ExpandedShotStageView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
+                                    .strokeBorder(Color.uishotBorderStrong, lineWidth: 0.75)
                             )
                             .shadow(color: .black.opacity(0.45), radius: 28, y: 12)
                             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -368,7 +367,7 @@ struct ExpandedShotStageView: View {
 
                 Text("Clique duas vezes para abrir na visualização do sistema · Esc para voltar")
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .foregroundStyle(Color.uishotInkMuted)
                     .padding(.bottom, 16)
             }
 
@@ -510,7 +509,7 @@ private struct ShotPreviewCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: frameCornerRadius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: frameCornerRadius, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                        .strokeBorder(Color.uishotBorder, lineWidth: 0.5)
                 )
                 .shadow(color: .black.opacity(0.32), radius: 18, y: 8)
                 .onTapGesture(count: 2) {
@@ -555,11 +554,11 @@ private struct ShotPreviewCard: View {
             VStack(spacing: 2) {
                 Text(shotCardTitle(for: shot, vm: vm))
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.uishotInk)
                     .monospacedDigit()
                 Text("\(shot.displayTheme) · \(shot.scale)x · \(shot.formattedSize)")
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.68))
+                    .foregroundStyle(Color.uishotInkSecondary)
                     .monospacedDigit()
             }
             .multilineTextAlignment(.center)

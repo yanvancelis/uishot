@@ -531,7 +531,8 @@ enum DesktopStillCapture {
         scale: Int,
         includeWindowShadow: Bool,
         opaqueWindowBackground: Bool,
-        includeCursor: Bool
+        includeCursor: Bool,
+        preserveExactFrameForCrop: Bool = false
     ) async throws -> CGImage {
         let content: SCShareableContent
         do {
@@ -549,7 +550,7 @@ enum DesktopStillCapture {
             app.processID == ownPID || (ownBundleID != nil && app.bundleIdentifier == ownBundleID)
         }
 
-        let clampedScale = CGFloat(max(1, min(3, scale)))
+        let clampedScale = max(1, min(3, scale))
         let filter: SCContentFilter
         let logicalFrame: CGRect
 
@@ -569,9 +570,62 @@ enum DesktopStillCapture {
             logicalFrame = liveWin.frame
         }
 
+        let filterRect = filter.contentRect
+        let effectiveRect = (filterRect.width >= 2 && filterRect.height >= 2) ? filterRect : logicalFrame
+        let nativeScale = max(1.0, CGFloat(filter.pointPixelScale))
+
         let config = SCStreamConfiguration()
-        var pixelW = Int((max(2, logicalFrame.width) * clampedScale).rounded())
-        var pixelH = Int((max(2, logicalFrame.height) * clampedScale).rounded())
+        config.captureResolution = .best
+        config.preservesAspectRatio = true
+        if case .display(let dispSource) = target,
+           let csName = CGDisplayCopyColorSpace(dispSource.displayID).name {
+            config.colorSpaceName = csName
+        } else {
+            config.colorSpaceName = CGColorSpace.displayP3
+        }
+
+        var pixelW: Int
+        var pixelH: Int
+        var shouldTrimShadowMargin = false
+
+        switch target {
+        case .display(let dispSource):
+            let displayMode = CGDisplayCopyDisplayMode(dispSource.displayID)
+            if clampedScale == 1 {
+                pixelW = Int(max(2, effectiveRect.width).rounded())
+                pixelH = Int(max(2, effectiveRect.height).rounded())
+            } else if clampedScale == 2 {
+                if let displayMode, displayMode.pixelWidth >= Int(effectiveRect.width) && displayMode.pixelHeight >= Int(effectiveRect.height) {
+                    pixelW = displayMode.pixelWidth
+                    pixelH = displayMode.pixelHeight
+                } else {
+                    let s = max(2.0, nativeScale)
+                    pixelW = Int((max(2, effectiveRect.width) * s).rounded())
+                    pixelH = Int((max(2, effectiveRect.height) * s).rounded())
+                }
+            } else {
+                pixelW = min(8192, Int((max(2, effectiveRect.width) * 3.0).rounded()))
+                pixelH = min(8192, Int((max(2, effectiveRect.height) * 3.0).rounded()))
+            }
+            config.scalesToFit = true
+
+        case .window:
+            let shouldCaptureNativeUnscaledShadow = includeWindowShadow && !opaqueWindowBackground && !preserveExactFrameForCrop && clampedScale == 2
+            if shouldCaptureNativeUnscaledShadow {
+                let padPoints: CGFloat = 260
+                let s = max(2.0, nativeScale)
+                pixelW = min(8192, Int(((max(2, effectiveRect.width) + padPoints) * s).rounded()))
+                pixelH = min(8192, Int(((max(2, effectiveRect.height) + padPoints) * s).rounded()))
+                config.scalesToFit = false
+                shouldTrimShadowMargin = true
+            } else {
+                let targetScale = CGFloat(clampedScale)
+                pixelW = min(8192, Int((max(2, effectiveRect.width) * targetScale).rounded()))
+                pixelH = min(8192, Int((max(2, effectiveRect.height) * targetScale).rounded()))
+                config.scalesToFit = true
+            }
+        }
+
         if pixelW % 2 != 0 { pixelW += 1 }
         if pixelH % 2 != 0 { pixelH += 1 }
         config.width = max(2, pixelW)
@@ -584,21 +638,86 @@ enum DesktopStillCapture {
         config.pixelFormat = kCVPixelFormatType_32BGRA
 
         do {
-            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let captured = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            if shouldTrimShadowMargin {
+                return trimStrictlyTransparentBorder(captured)
+            }
+            return captured
         } catch {
             throw DesktopCaptureError.captureFailed(error.localizedDescription)
         }
+    }
+
+    private static func trimStrictlyTransparentBorder(_ image: CGImage) -> CGImage {
+        let width = image.width
+        let height = image.height
+        guard width > 4, height > 4 else { return image }
+
+        let bytesPerPixel = 4
+        let bytesPerRow = width * bytesPerPixel
+        var buffer = [UInt8](repeating: 0, count: bytesPerRow * height)
+        let colorSpace = image.colorSpace ?? CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+
+        guard let ctx = CGContext(
+            data: &buffer,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return image
+        }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        var minX = width
+        var maxX = -1
+        var minY = height
+        var maxY = -1
+
+        buffer.withUnsafeBufferPointer { ptr in
+            guard let base = ptr.baseAddress else { return }
+            for y in 0..<height {
+                let rowOffset = y * bytesPerRow
+                var rowHasPixel = false
+                for x in 0..<width {
+                    if base[rowOffset + x * bytesPerPixel + 3] > 0 {
+                        rowHasPixel = true
+                        if x < minX { minX = x }
+                        if x > maxX { maxX = x }
+                    }
+                }
+                if rowHasPixel {
+                    if y < minY { minY = y }
+                    if y > maxY { maxY = y }
+                }
+            }
+        }
+
+        guard maxX >= minX, maxY >= minY else { return image }
+        if minX == 0 && minY == 0 && maxX == width - 1 && maxY == height - 1 {
+            return image
+        }
+
+        let cropRect = CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+        return image.cropping(to: cropRect) ?? image
     }
 }
 
 final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let stateLock = NSLock()
     private let sampleQueue = DispatchQueue(label: "com.uishot.desktop.stream", qos: .userInteractive)
-    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private let ciContext = CIContext(options: [
+        .useSoftwareRenderer: false,
+        .workingColorSpace: CGColorSpace(name: CGColorSpace.displayP3) as Any
+    ])
 
     private var stream: SCStream?
     private var currentTarget: DesktopCaptureTarget?
     private var currentLogicalSize: CGSize = CGSize(width: 1280, height: 800)
+    private var currentNativeScale: CGFloat = 2.0
     private var onFrame: (@Sendable (CGImage, CGSize) -> Void)?
     private var onStopped: (@Sendable (Error?) -> Void)?
     private var isStopping = false
@@ -649,8 +768,14 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
             logicalSize = CGSize(width: max(2, liveWin.frame.width), height: max(2, liveWin.frame.height))
         }
 
+        let nativeScale = max(1.0, CGFloat(filter.pointPixelScale))
+        stateLock.withLock {
+            self.currentNativeScale = nativeScale
+        }
+
         let config = makeStreamConfig(
             logicalSize: logicalSize,
+            nativeScale: nativeScale,
             maxWidth: maxWidth,
             fps: fps,
             showsCursor: showsCursor,
@@ -687,8 +812,8 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
         showsCursor: Bool,
         includeWindowShadow: Bool
     ) async {
-        let (activeStream, target, initialLogicalSize) = stateLock.withLock {
-            (self.stream, self.currentTarget, self.currentLogicalSize)
+        let (activeStream, target, initialLogicalSize, nativeScale) = stateLock.withLock {
+            (self.stream, self.currentTarget, self.currentLogicalSize, self.currentNativeScale)
         }
         var logicalSize = initialLogicalSize
 
@@ -705,6 +830,7 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
 
         let config = makeStreamConfig(
             logicalSize: logicalSize,
+            nativeScale: nativeScale,
             maxWidth: maxWidth,
             fps: fps,
             showsCursor: showsCursor,
@@ -730,6 +856,7 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
 
     private func makeStreamConfig(
         logicalSize: CGSize,
+        nativeScale: CGFloat,
         maxWidth: Int,
         fps: Int,
         showsCursor: Bool,
@@ -743,7 +870,7 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
         if baseW > targetMaxW {
             scale = targetMaxW / baseW
         } else {
-            scale = min(2.0, targetMaxW / baseW)
+            scale = min(max(2.0, nativeScale), targetMaxW / baseW)
         }
         var outW = Int((baseW * scale).rounded())
         var outH = Int((baseH * scale).rounded())
@@ -755,6 +882,9 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
         let clampedFps = max(1, min(60, fps))
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(clampedFps))
         config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.captureResolution = .best
+        config.colorSpaceName = CGColorSpace.displayP3
+        config.preservesAspectRatio = true
         config.showsCursor = showsCursor
         config.capturesAudio = false
         config.ignoreShadowsSingleWindow = !includeWindowShadow
@@ -846,7 +976,7 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
         return data as Data
     }
 
-    nonisolated static func encodeThumbnailJPEG(_ cgImage: CGImage, maxWidth: Int = 480) -> Data? {
+    nonisolated static func encodeThumbnailJPEG(_ cgImage: CGImage, maxWidth: Int = 560) -> Data? {
         let srcW = cgImage.width
         let srcH = cgImage.height
         guard srcW > 0, srcH > 0 else { return nil }
@@ -856,7 +986,7 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
             let ratio = CGFloat(maxWidth) / CGFloat(srcW)
             let dstW = max(2, Int((CGFloat(srcW) * ratio).rounded()))
             let dstH = max(2, Int((CGFloat(srcH) * ratio).rounded()))
-            guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+            guard let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpace(name: CGColorSpace.sRGB),
                   let ctx = CGContext(
                     data: nil,
                     width: dstW,
@@ -866,7 +996,7 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
                     space: colorSpace,
                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
                   ) else {
-                return encodeJPEG(cgImage, quality: 78)
+                return encodeJPEG(cgImage, quality: 82)
             }
             ctx.interpolationQuality = .high
             ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: dstW, height: dstH))
@@ -874,6 +1004,6 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
         } else {
             targetImage = cgImage
         }
-        return encodeJPEG(targetImage, quality: 80)
+        return encodeJPEG(targetImage, quality: 82)
     }
 }

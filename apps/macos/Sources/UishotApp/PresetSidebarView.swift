@@ -196,6 +196,41 @@ struct PresetSidebarView: View {
                             vm.fullPage.toggle()
                         }
                         .help("Por padrão captura apenas a tela visível. Ative para capturar toda a altura vertical.")
+
+                        SidebarCheckRow(
+                            isChecked: vm.isRegionSelectionMode,
+                            icon: "crop",
+                            title: "Selecionar área",
+                            trailing: vm.regionSelectionPixelSize.map { "\($0.width)×\($0.height)" }
+                        ) {
+                            vm.toggleRegionSelectionMode()
+                        }
+                        .disabled(!vm.canSelectRegion && !vm.isRegionSelectionMode)
+                        .opacity((vm.canSelectRegion || vm.isRegionSelectionMode) ? 1.0 : 0.48)
+                        .help("Arraste com o mouse sobre a página para recortar e capturar uma região específica (⌘⇧A).")
+                    }
+
+                    // Temporizador
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 3) {
+                            Text("Temporizador")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            InfoTooltipIcon(text: "Adia a captura para dar tempo de abrir menus, tooltips ou estados de hover antes do print.")
+                        }
+                        .padding(.horizontal, 8)
+
+                        SidebarSegmentedControl(
+                            options: CaptureTimerDelay.allCases,
+                            selection: Binding(
+                                get: { vm.captureTimerDelay },
+                                set: { vm.setCaptureTimerDelay($0) }
+                            ),
+                            label: { $0.shortLabel },
+                            fontSize: 12
+                        )
+                        .disabled(vm.isBusy || vm.isCountdownActive)
+                        .padding(.horizontal, 8)
                     }
 
                     // Extras (quando ativados pela Barra de Menus)
@@ -335,20 +370,20 @@ private struct DesktopCaptureSidebarContent: View {
                             .padding(.horizontal, 8)
                     }
 
-                    // Escala (1x / 2x)
+                    // Escala (1x / 2x / 3x)
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 3) {
                             Text("Escala")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(.secondary)
-                            InfoTooltipIcon(text: "1x gera arquivos menores em resolução lógica.\n2x captura em alta nitidez Retina.")
+                            InfoTooltipIcon(text: "1x gera arquivos menores em resolução lógica.\n2x captura na resolução nativa Retina (1:1 com a tela).\n3x aumenta para super-resolução (ideal para zoom e apresentações).")
                         }
                         .padding(.horizontal, 8)
 
                         SidebarSegmentedControl(
-                            options: [DesktopScaleOption.one, DesktopScaleOption.two],
+                            options: DesktopScaleOption.allCases,
                             selection: Binding(
-                                get: { vm.desktopScale == 1 ? .one : .two },
+                                get: { DesktopScaleOption(rawValue: vm.desktopScale) ?? .two },
                                 set: { vm.desktopScale = $0.rawValue }
                             ),
                             label: { $0.label },
@@ -395,6 +430,51 @@ private struct DesktopCaptureSidebarContent: View {
                             .font(.system(size: 11.5))
                             .padding(.horizontal, 8)
                     }
+
+                    if vm.desktopTarget != nil {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Área")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
+                                .padding(.bottom, 4)
+
+                            SidebarCheckRow(
+                                isChecked: vm.isRegionSelectionMode,
+                                icon: "crop",
+                                title: "Selecionar área",
+                                trailing: vm.regionSelectionPixelSize.map { "\($0.width)×\($0.height)" }
+                            ) {
+                                vm.toggleRegionSelectionMode()
+                            }
+                            .disabled(!vm.canSelectRegion && !vm.isRegionSelectionMode)
+                            .opacity((vm.canSelectRegion || vm.isRegionSelectionMode) ? 1.0 : 0.48)
+                            .help("Selecione uma área com o mouse para capturar ou copiar rapidamente (⌘⇧A).")
+                        }
+                    }
+
+                    // Temporizador
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 3) {
+                            Text("Temporizador")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            InfoTooltipIcon(text: "Adia a captura para dar tempo de abrir menus, tooltips ou estados de hover antes do print.")
+                        }
+                        .padding(.horizontal, 8)
+
+                        SidebarSegmentedControl(
+                            options: CaptureTimerDelay.allCases,
+                            selection: Binding(
+                                get: { vm.captureTimerDelay },
+                                set: { vm.setCaptureTimerDelay($0) }
+                            ),
+                            label: { $0.shortLabel },
+                            fontSize: 12
+                        )
+                        .disabled(vm.isBusy || vm.isCountdownActive)
+                        .padding(.horizontal, 8)
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.top, 12)
@@ -437,9 +517,10 @@ private struct DesktopCaptureSidebarContent: View {
     }
 }
 
-private enum DesktopScaleOption: Int, Identifiable, Hashable {
+private enum DesktopScaleOption: Int, CaseIterable, Identifiable, Hashable {
     case one = 1
     case two = 2
+    case three = 3
 
     var id: Int { rawValue }
     var label: String { "\(rawValue)x" }
@@ -566,6 +647,29 @@ private struct RecordingSidebarContent: View {
                         .padding(.horizontal, 8)
                     }
 
+                    // Temporizador
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 3) {
+                            Text("Temporizador")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            InfoTooltipIcon(text: "Adia o início da gravação para você se preparar antes do primeiro quadro.")
+                        }
+                        .padding(.horizontal, 8)
+
+                        SidebarSegmentedControl(
+                            options: CaptureTimerDelay.allCases,
+                            selection: Binding(
+                                get: { vm.captureTimerDelay },
+                                set: { vm.setCaptureTimerDelay($0) }
+                            ),
+                            label: { $0.shortLabel },
+                            fontSize: 12
+                        )
+                        .disabled(vm.isRecordingFlow || vm.isCountdownActive)
+                        .padding(.horizontal, 8)
+                    }
+
                     // Webcam (switch nativo HIG + revelação progressiva)
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -649,6 +753,19 @@ private struct RecordingSidebarContent: View {
                             }
                             .frame(height: 124)
                             .padding(.horizontal, 8)
+
+                            Toggle(
+                                "Enquadramento automático",
+                                isOn: Binding(
+                                    get: { vm.isWebcamAutoFramingEnabled },
+                                    set: { vm.setWebcamAutoFramingEnabled($0) }
+                                )
+                            )
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                            .font(.system(size: 11.5))
+                            .padding(.horizontal, 8)
+                            .help("Centraliza seu rosto automaticamente mantendo espaço confortável para cabeça e ombros.")
                         }
                     }
 

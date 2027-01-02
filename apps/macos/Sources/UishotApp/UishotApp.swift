@@ -3,6 +3,7 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.appearance = StudioViewModel.shared.appAppearance.nsAppearance
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -42,6 +43,7 @@ struct UishotApp: App {
         WindowGroup("uishot") {
             ContentView(vm: vm)
                 .frame(minWidth: 960, minHeight: 620)
+                .preferredColorScheme(vm.appAppearance.preferredColorScheme)
         }
         .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1180, height: 740)
@@ -58,7 +60,7 @@ struct UishotApp: App {
             }
 
             CommandGroup(replacing: .appSettings) {
-                Button("Opções Avançadas…") {
+                Button("Ajustes…") {
                     vm.showAdvancedSheet = true
                 }
                 .keyboardShortcut(",", modifiers: [.command])
@@ -130,7 +132,21 @@ struct UishotApp: App {
                     vm.cancelCapture()
                 }
                 .keyboardShortcut(".", modifiers: [.command])
-                .disabled(!vm.isBusy)
+                .disabled(!(vm.isBusy || vm.isCountdownActive))
+
+                Menu("Temporizador") {
+                    ForEach(CaptureTimerDelay.allCases) { delay in
+                        Button {
+                            vm.setCaptureTimerDelay(delay)
+                        } label: {
+                            if vm.captureTimerDelay == delay {
+                                Label(delay.menuLabel, systemImage: "checkmark")
+                            } else {
+                                Text(delay.menuLabel)
+                            }
+                        }
+                    }
+                }
 
                 Button("Captura de Menus em Lote…") {
                     vm.openRouteCrawlSheet()
@@ -237,6 +253,14 @@ struct UishotApp: App {
                 }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
 
+                Button {
+                    vm.toggleRegionSelectionMode()
+                } label: {
+                    Label("Selecionar Área na Interface", systemImage: vm.isRegionSelectionMode ? "checkmark" : "")
+                }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+                .disabled(!vm.canSelectRegion && !vm.isRegionSelectionMode)
+
                 Divider()
 
                 Menu("Escala (DPI)") {
@@ -320,7 +344,7 @@ struct UishotApp: App {
 
                 Divider()
 
-                Button("Opções Avançadas…") {
+                Button("Ajustes…") {
                     vm.showAdvancedSheet = true
                 }
             }

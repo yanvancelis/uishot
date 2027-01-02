@@ -72,7 +72,7 @@ struct MediaPreviewLeadingToolbarView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(Color.uishotInk)
                     .frame(width: 36, height: 36)
                     .modifier(FlowGlassCircleModifier())
                     .contentShape(Circle())
@@ -87,17 +87,17 @@ struct MediaPreviewLeadingToolbarView: View {
                     }
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.35))
+                        .foregroundStyle(Color.uishotInkMuted)
                     LibraryBreadcrumbLink(title: header.sessionName) {
                         header.onClose?()
                     }
                     .truncationMode(.tail)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.35))
+                        .foregroundStyle(Color.uishotInkMuted)
                     Text(header.itemTitle)
                         .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.uishotInk)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -105,13 +105,12 @@ struct MediaPreviewLeadingToolbarView: View {
                 if !header.metadataText.isEmpty {
                     Text(header.metadataText)
                         .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(Color.uishotInkSecondary)
                         .lineLimit(1)
                 }
             }
             .frame(maxWidth: 420, alignment: .leading)
         }
-        .environment(\.colorScheme, .dark)
         .opacity(header.isHeaderVisible ? 1 : 0)
         .animation(.easeOut(duration: 0.26), value: header.isHeaderVisible)
     }
@@ -133,7 +132,7 @@ struct MediaPreviewTrailingToolbarView: View {
                         .font(.system(size: 12, weight: .medium))
                         .lineLimit(1)
                 }
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(Color.uishotInk)
                 .padding(.horizontal, 12)
                 .frame(height: 36)
                 .modifier(FlowGlassCapsuleModifier(isInteractive: true))
@@ -158,12 +157,12 @@ struct MediaPreviewTrailingToolbarView: View {
                 HStack(spacing: 5) {
                     Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(didCopy ? .green : .white.opacity(0.92))
+                        .foregroundStyle(didCopy ? Color.green : Color.uishotInk)
                     Text(didCopy ? "Copiado" : "Copiar")
                         .font(.system(size: 12, weight: .medium))
                         .lineLimit(1)
                 }
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(Color.uishotInk)
                 .padding(.horizontal, 12)
                 .frame(height: 36)
                 .modifier(FlowGlassCapsuleModifier(isInteractive: true))
@@ -182,7 +181,7 @@ struct MediaPreviewTrailingToolbarView: View {
                         .font(.system(size: 12, weight: .medium))
                         .lineLimit(1)
                 }
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(Color.uishotInk)
                 .padding(.horizontal, 12)
                 .frame(height: 36)
                 .modifier(FlowGlassCapsuleModifier(isInteractive: true))
@@ -228,17 +227,16 @@ struct MediaPreviewTrailingToolbarView: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(Color.uishotInk)
                     .frame(width: 36, height: 36)
                     .modifier(FlowGlassCircleModifier())
             }
-            .tint(.white)
+            .tint(Color.uishotInk)
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
             .help("Mais opções")
         }
-        .environment(\.colorScheme, .dark)
         .opacity(header.isHeaderVisible ? 1 : 0)
         .animation(.easeOut(duration: 0.26), value: header.isHeaderVisible)
     }
@@ -398,7 +396,6 @@ struct FullWindowMediaPreviewOverlay: View {
             FlowAmbientBackdrop(jpegData: nil, accentHex: nil, imageURL: ambientThumbURL)
         }
         .clipped()
-        .environment(\.colorScheme, .dark)
         .tint(.uishotBrand)
         .onAppear {
             contentRevealed = false
@@ -436,6 +433,7 @@ struct LibraryOverlayView: View {
     @State private var searchText: String = ""
     @State private var contentFilter: SessionContentFilter = .all
     @State private var sessionNameDraft: String = ""
+    @State private var isHoveringLibraryFolder: Bool = false
     @FocusState private var isSessionTitleFocused: Bool
 
     private let gridColumns = [
@@ -466,27 +464,28 @@ struct LibraryOverlayView: View {
         ZStack {
             Rectangle()
                 .fill(.ultraThinMaterial)
-                .overlay(Color.black.opacity(0.55))
+                .overlay(Color.uishotOverlayBackdrop)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    if vm.expandedLibraryPreview == nil && openedSession == nil {
+                    if vm.expandedLibraryPreview == nil && !vm.showFlowReviewSheet && openedSession == nil {
                         closeOverlay()
                     }
                 }
 
             VStack(spacing: 0) {
-                // Atalho Esc global do overlay (fecha Sessões apenas quando não há preview aberto)
-                Button("") {
-                    guard vm.expandedLibraryPreview == nil else { return }
-                    if let session = openedSession {
-                        commitSessionName(for: session)
+                // Atalho Esc global do overlay (fecha Sessões apenas quando não há preview ou ilha aberta)
+                if vm.expandedLibraryPreview == nil && !vm.showFlowReviewSheet {
+                    Button("") {
+                        if let session = openedSession {
+                            commitSessionName(for: session)
+                        }
+                        closeOverlay()
                     }
-                    closeOverlay()
+                    .keyboardShortcut(.escape, modifiers: [])
+                    .opacity(0)
+                    .frame(width: 0, height: 0)
                 }
-                .keyboardShortcut(.escape, modifiers: [])
-                .opacity(0)
-                .frame(width: 0, height: 0)
 
                 if let session = openedSession {
                     sessionDetailHeader(session: session)
@@ -508,7 +507,7 @@ struct LibraryOverlayView: View {
                                     .controlSize(.regular)
                                 Text("Abrindo vídeo…")
                                     .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.uishotInk)
                             }
                             .padding(.horizontal, 24)
                             .padding(.vertical, 18)
@@ -560,7 +559,6 @@ struct LibraryOverlayView: View {
                 .animation(.easeOut(duration: 0.18), value: vm.clipboardFeedback)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .environment(\.colorScheme, .dark)
         }
         .onAppear {
             vm.refreshSavedTakes()
@@ -588,55 +586,77 @@ struct LibraryOverlayView: View {
                      ? "Sessões"
                      : "\(vm.sessions.count) \(vm.sessions.count == 1 ? "sessão" : "sessões")")
                     .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-
-                Text("· \(vm.projectsLibraryDisplayPath)")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.50))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .foregroundStyle(Color.uishotInk)
 
                 Button {
                     vm.openProjectsLibraryInFinder()
                 } label: {
                     Image(systemName: "folder")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.72))
+                        .foregroundStyle(isHoveringLibraryFolder ? Color.uishotInk : Color.uishotInkSecondary)
                         .frame(width: 24, height: 24)
-                        .background(Circle().fill(Color.white.opacity(0.08)))
+                        .background(
+                            Circle()
+                                .fill(isHoveringLibraryFolder ? Color.uishotBorder : Color.uishotSubtleFill)
+                        )
                 }
                 .buttonStyle(.plain)
-                .help("Abrir pasta de projetos no Finder")
+                .onHover { hovering in
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        isHoveringLibraryFolder = hovering
+                    }
+                }
+                .help("Abrir pasta no Finder (\(vm.projectsLibraryDisplayPath))")
 
                 Button {
                     vm.chooseProjectsLibraryDirectory(confirmOnboarding: false)
                 } label: {
                     Image(systemName: "folder.badge.gearshape")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.72))
+                        .foregroundStyle(Color.uishotInkSecondary)
                         .frame(width: 24, height: 24)
-                        .background(Circle().fill(Color.white.opacity(0.08)))
+                        .background(Circle().fill(Color.uishotSubtleFill))
                 }
                 .buttonStyle(.plain)
-                .help("Alterar pasta de projetos…")
+                .help("Alterar pasta de projetos (\(vm.projectsLibraryDisplayPath))…")
+
+                if isHoveringLibraryFolder {
+                    Text(vm.projectsLibraryDisplayPath)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.uishotInkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Color.uishotSubtleFill)
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
+                        )
+                        .transition(.opacity.combined(with: .move(edge: .leading)))
+                        .allowsHitTesting(false)
+                }
 
                 Spacer(minLength: 12)
 
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(Color.uishotInkSecondary)
                     TextField("Buscar sessões", text: $searchText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.uishotInk)
                     if !searchText.isEmpty {
                         Button {
                             searchText = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 11))
-                                .foregroundStyle(.white.opacity(0.5))
+                                .foregroundStyle(Color.uishotInkSecondary)
                         }
                         .buttonStyle(.plain)
                     }
@@ -645,11 +665,11 @@ struct LibraryOverlayView: View {
                 .frame(width: 240, height: 28)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(Color.white.opacity(0.10))
+                        .fill(Color.uishotSubtleFill)
                 )
                 .overlay(
                     Capsule(style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                        .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
                 )
             }
             .padding(.horizontal, 32)
@@ -693,7 +713,7 @@ struct LibraryOverlayView: View {
     private var breadcrumbChevron: some View {
         Image(systemName: "chevron.right")
             .font(.system(size: 9.5, weight: .semibold))
-            .foregroundStyle(.white.opacity(0.35))
+            .foregroundStyle(Color.uishotInkMuted)
     }
 
     private func sessionDetailHeader(session: StudioSessionRecord) -> some View {
@@ -711,7 +731,7 @@ struct LibraryOverlayView: View {
                 TextField("Nome da sessão", text: $sessionNameDraft)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.uishotInk)
                     .fixedSize(horizontal: true, vertical: false)
                     .focused($isSessionTitleFocused)
                     .onSubmit {
@@ -720,16 +740,11 @@ struct LibraryOverlayView: View {
 
                 Image(systemName: "pencil")
                     .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .foregroundStyle(Color.uishotInkMuted)
                     .onTapGesture {
                         isSessionTitleFocused = true
                     }
             }
-
-            Text("· \(session.summaryText)")
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.50))
-                .lineLimit(1)
 
             Spacer(minLength: 12)
 
@@ -775,12 +790,12 @@ struct LibraryOverlayView: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.88))
+                    .foregroundStyle(Color.uishotInk)
                     .frame(width: 28, height: 28)
-                    .background(Circle().fill(Color.white.opacity(0.10)))
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
+                    .background(Circle().fill(Color.uishotSubtleFill))
+                    .overlay(Circle().strokeBorder(Color.uishotBorder, lineWidth: 0.75))
             }
-            .tint(.white)
+            .tint(Color.uishotInk)
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
@@ -814,13 +829,13 @@ struct LibraryOverlayView: View {
                 VStack(spacing: 10) {
                     Image(systemName: "square.grid.2x2")
                         .font(.system(size: 32, weight: .light))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .foregroundStyle(Color.uishotInkMuted)
                     Text("Sessão vazia")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.uishotInk)
                     Text("Capture prints ou grave vídeos para eles aparecerem aqui.")
                         .font(.system(size: 12.5))
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(Color.uishotInkSecondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -927,7 +942,7 @@ private struct SessionOverviewCard: View {
                 .overlay {
                     ZStack {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Color.white.opacity(0.06))
+                            .fill(Color.uishotSubtleFill)
 
                         let thumbs = session.previewThumbnailURLs
                         if session.totalItemsCount > 1 && thumbs.count >= 2 {
@@ -940,46 +955,46 @@ private struct SessionOverviewCard: View {
                         } else {
                             Image(systemName: "photo.on.rectangle.angled")
                                 .font(.system(size: 28, weight: .light))
-                                .foregroundStyle(.white.opacity(0.32))
+                                .foregroundStyle(Color.uishotInkMuted)
                         }
-
-                        // Menu ••• flutuante no canto superior direito
-                        VStack {
-                            HStack {
-                                Spacer()
-                                Menu {
-                                    Button(action: onOpen) {
-                                        Label("Abrir sessão", systemImage: "arrow.up.right.square")
-                                    }
-
-                                    Button {
-                                        NSWorkspace.shared.activateFileViewerSelecting([session.folderURL])
-                                    } label: {
-                                        Label("Mostrar no Finder", systemImage: "folder")
-                                    }
-
-                                    Divider()
-
-                                    Button(role: .destructive, action: onDelete) {
-                                        Label("Mover para o Lixo", systemImage: "trash")
-                                    }
-                                } label: {
-                                    Image(systemName: "ellipsis")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(.white.opacity(isHovered ? 0.96 : 0.78))
-                                        .frame(width: 26, height: 26)
-                                        .background(Circle().fill(Color.black.opacity(isHovered ? 0.72 : 0.52)))
-                                        .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
-                                }
-                                .tint(.white)
-                                .menuStyle(.borderlessButton)
-                                .menuIndicator(.hidden)
-                                .fixedSize()
-                                .help("Opções da sessão")
-                            }
-                            .padding(8)
+                    }
+                }
+                .overlay {
+                    // Menu ••• flutuante no canto superior direito
+                    VStack {
+                        HStack {
                             Spacer()
+                            Menu {
+                                Button(action: onOpen) {
+                                    Label("Abrir sessão", systemImage: "arrow.up.right.square")
+                                }
+
+                                Button {
+                                    NSWorkspace.shared.activateFileViewerSelecting([session.folderURL])
+                                } label: {
+                                    Label("Mostrar no Finder", systemImage: "folder")
+                                }
+
+                                Divider()
+
+                                Button(role: .destructive, action: onDelete) {
+                                    Label("Mover para o Lixo", systemImage: "trash")
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(Color.primary)
+                                    .frame(width: 28, height: 28)
+                                    .modifier(CardFloatingGlassCircleModifier(accentFill: nil))
+                            }
+                            .tint(Color.uishotInk)
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .help("Opções da sessão")
                         }
+                        .padding(8)
+                        Spacer()
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -987,8 +1002,8 @@ private struct SessionOverviewCard: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(
                             isHovered
-                                ? Color.white.opacity(0.38)
-                                : (isActive ? Color.uishotBrand.opacity(0.85) : Color.white.opacity(0.14)),
+                                ? Color.uishotBorderStrong
+                                : (isActive ? Color.uishotBrand.opacity(0.85) : Color.uishotBorder),
                             lineWidth: isActive ? 1.5 : 1
                         )
                 )
@@ -1013,7 +1028,7 @@ private struct SessionOverviewCard: View {
                     TextField("Nome da sessão", text: $nameDraft)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.95))
+                        .foregroundStyle(Color.uishotInk)
                         .lineLimit(1)
                         .focused($isNameFocused)
                         .onSubmit { commitName() }
@@ -1021,7 +1036,7 @@ private struct SessionOverviewCard: View {
 
                 Text(session.summaryText)
                     .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Color.uishotInkSecondary)
                     .lineLimit(1)
             }
             .padding(.horizontal, 2)
@@ -1064,7 +1079,7 @@ private struct SessionFannedStackPreview: View {
 
             ZStack {
                 LinearGradient(
-                    colors: [Color.white.opacity(0.08), Color.black.opacity(0.28)],
+                    colors: [Color.uishotSubtleFill, Color.black.opacity(0.28)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -1115,14 +1130,14 @@ private struct SessionMiniStackCard: View {
                     .clipped()
             } else {
                 Rectangle()
-                    .fill(Color.white.opacity(0.10))
+                    .fill(Color.uishotSubtleFill)
                     .frame(width: width, height: height)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.20), lineWidth: 1)
+                .strokeBorder(Color.uishotBorderStrong, lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.32), radius: 7, y: 3)
     }
@@ -1140,26 +1155,26 @@ private struct NewSessionPlusCard: View {
                     .overlay {
                         ZStack {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(Color.white.opacity(isHovered ? 0.14 : 0.08))
+                                .fill(isHovered ? Color.uishotCardHoverFill : Color.uishotSubtleFill)
                             Image(systemName: "plus")
                                 .font(.system(size: 34, weight: .ultraLight))
-                                .foregroundStyle(.white.opacity(isHovered ? 0.90 : 0.65))
+                                .foregroundStyle(isHovered ? Color.uishotInk : Color.uishotInkSecondary)
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color.white.opacity(isHovered ? 0.24 : 0.12), lineWidth: 1)
+                            .strokeBorder(isHovered ? Color.uishotBorderStrong : Color.uishotBorder, lineWidth: 1)
                     )
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Nova sessão")
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(Color.uishotInkSecondary)
                         .lineLimit(1)
                     Text("Começar do zero")
                         .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.42))
+                        .foregroundStyle(Color.uishotInkMuted)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 2)
@@ -1173,6 +1188,55 @@ private struct NewSessionPlusCard: View {
             }
         }
         .help("Criar nova sessão")
+    }
+}
+
+// MARK: - Superfícies Translúcidas para Ações Flutuantes nos Cards
+
+private struct CardFloatingGlassCircleModifier: ViewModifier {
+    var accentFill: Color? = nil
+
+    func body(content: Content) -> some View {
+        if let accentFill {
+            content
+                .background(Circle().fill(accentFill))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75))
+        } else if #available(macOS 26.0, *) {
+            content
+                .glassEffect(.regular.interactive(), in: .circle)
+        } else {
+            content
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.75))
+        }
+    }
+}
+
+private struct CardFloatingGlassCapsuleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content
+                .glassEffect(.regular, in: .capsule)
+        } else {
+            content
+                .background(.ultraThinMaterial, in: Capsule(style: .continuous))
+                .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5))
+        }
+    }
+}
+
+private struct CardFormatBadgePill: View {
+    let label: String
+
+    var body: some View {
+        Text(label)
+            .font(.system(size: 10, weight: .bold))
+            .tracking(0.4)
+            .foregroundStyle(Color.primary)
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .modifier(CardFloatingGlassCapsuleModifier())
+            .allowsHitTesting(false)
     }
 }
 
@@ -1191,24 +1255,22 @@ private struct CardHoverQuickActions: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(isVisible ? 0.24 : 0)
-                .allowsHitTesting(false)
+            ZStack {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .opacity(isVisible ? 0.35 : 0)
+                Color.black.opacity(isVisible ? 0.08 : 0)
+            }
+            .allowsHitTesting(false)
 
             HStack(spacing: 10) {
                 Button(action: onView) {
                     Image(systemName: "eye")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .background(
-                            Circle()
-                                .fill(isViewHovered ? Color.uishotBrand : Color.black.opacity(0.72))
-                        )
-                        .overlay(
-                            Circle()
-                                .strokeBorder(Color.white.opacity(isViewHovered ? 0.35 : 0.22), lineWidth: 0.75)
-                        )
-                        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+                        .foregroundStyle(isViewHovered ? Color.white : Color.primary)
+                        .frame(width: 40, height: 40)
+                        .modifier(CardFloatingGlassCircleModifier(accentFill: isViewHovered ? Color.uishotBrand : nil))
+                        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
                 }
                 .buttonStyle(.plain)
                 .onHover { hovering in
@@ -1217,6 +1279,10 @@ private struct CardHoverQuickActions: View {
                     }
                 }
                 .help(viewTooltip)
+
+                let activeFill: Color? = didCopy
+                    ? Color.green.opacity(0.92)
+                    : (isCopyHovered ? Color.uishotBrand : nil)
 
                 Button {
                     onCopy()
@@ -1232,19 +1298,10 @@ private struct CardHoverQuickActions: View {
                 } label: {
                     Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
                         .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .background(
-                            Circle()
-                                .fill(didCopy
-                                      ? Color.green.opacity(0.92)
-                                      : (isCopyHovered ? Color.uishotBrand : Color.black.opacity(0.72)))
-                        )
-                        .overlay(
-                            Circle()
-                                .strokeBorder(Color.white.opacity((isCopyHovered || didCopy) ? 0.35 : 0.22), lineWidth: 0.75)
-                        )
-                        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+                        .foregroundStyle(activeFill != nil ? Color.white : Color.primary)
+                        .frame(width: 40, height: 40)
+                        .modifier(CardFloatingGlassCircleModifier(accentFill: activeFill))
+                        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
                 }
                 .buttonStyle(.plain)
                 .onHover { hovering in
@@ -1280,30 +1337,39 @@ private struct LibraryPrintCard: View {
     @State private var nameDraft: String = ""
     @FocusState private var isNameFocused: Bool
 
+    private var formatBadgeLabel: String {
+        let mime = shot.mime.lowercased()
+        let ext = shot.fileURL.pathExtension.lowercased()
+        if mime.contains("webp") || ext == "webp" { return "WEBP" }
+        if mime.contains("jpeg") || mime.contains("jpg") || ext == "jpg" || ext == "jpeg" { return "JPG" }
+        return "PNG"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
                     ZStack {
-                        Group {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(Color.white.opacity(0.06))
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.uishotSubtleFill)
 
-                            if let nsImage = NSImage(contentsOfFile: shot.thumbnailPath) {
-                                Image(nsImage: nsImage)
-                                    .resizable()
-                                    .scaledToFill()
-                            } else {
-                                Image(systemName: "photo")
-                                    .font(.system(size: 26, weight: .light))
-                                    .foregroundStyle(.white.opacity(0.35))
-                            }
+                        if let nsImage = NSImage(contentsOfFile: shot.thumbnailPath) {
+                            Image(nsImage: nsImage)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            Image(systemName: "photo")
+                                .font(.system(size: 26, weight: .light))
+                                .foregroundStyle(Color.uishotInkMuted)
                         }
-                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .onTapGesture(count: 2, perform: onDoubleTap)
-                        .onTapGesture(count: 1, perform: onSingleTap)
-
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .onTapGesture(count: 2, perform: onDoubleTap)
+                    .onTapGesture(count: 1, perform: onSingleTap)
+                }
+                .overlay {
+                    ZStack {
                         CardHoverQuickActions(
                             isVisible: isHovered,
                             viewTooltip: "Visualizar print",
@@ -1313,8 +1379,9 @@ private struct LibraryPrintCard: View {
                         )
 
                         VStack {
-                            HStack {
+                            HStack(spacing: 6) {
                                 Spacer()
+                                CardFormatBadgePill(label: formatBadgeLabel)
                                 Menu {
                                     Button(action: onCopy) {
                                         Label("Copiar imagem", systemImage: "doc.on.doc")
@@ -1342,12 +1409,11 @@ private struct LibraryPrintCard: View {
                                 } label: {
                                     Image(systemName: "ellipsis")
                                         .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(.white.opacity(isHovered ? 0.96 : 0.78))
-                                        .frame(width: 26, height: 26)
-                                        .background(Circle().fill(Color.black.opacity(isHovered ? 0.72 : 0.52)))
-                                        .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
+                                        .foregroundStyle(Color.primary)
+                                        .frame(width: 28, height: 28)
+                                        .modifier(CardFloatingGlassCircleModifier(accentFill: nil))
                                 }
-                                .tint(.white)
+                                .tint(Color.uishotInk)
                                 .menuStyle(.borderlessButton)
                                 .menuIndicator(.hidden)
                                 .fixedSize()
@@ -1362,7 +1428,7 @@ private struct LibraryPrintCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.white.opacity(isHovered ? 0.38 : 0.14), lineWidth: 1)
+                        .strokeBorder(isHovered ? Color.uishotBorderStrong : Color.uishotBorder, lineWidth: 1)
                 )
                 .shadow(color: .black.opacity(isHovered ? 0.42 : 0.28), radius: isHovered ? 14 : 8, y: 4)
                 .onHover { hovering in
@@ -1375,14 +1441,14 @@ private struct LibraryPrintCard: View {
                 TextField("Nome do print", text: $nameDraft)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.95))
+                    .foregroundStyle(Color.uishotInk)
                     .lineLimit(1)
                     .focused($isNameFocused)
                     .onSubmit { commitName() }
 
                 Text("\(shot.displayTheme) · \(shot.scale)x · \(shot.formattedSize)")
                     .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Color.uishotInkSecondary)
                     .lineLimit(1)
             }
             .padding(.horizontal, 2)
@@ -1445,24 +1511,25 @@ private struct LibraryExportedMediaCard: View {
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
                     ZStack {
-                        Group {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(Color.white.opacity(0.06))
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.uishotSubtleFill)
 
-                            if let nsImage = previewImage {
-                                Image(nsImage: nsImage)
-                                    .resizable()
-                                    .scaledToFill()
-                            } else {
-                                Image(systemName: media.kind == .gif ? "photo.on.rectangle" : "film")
-                                    .font(.system(size: 26, weight: .light))
-                                    .foregroundStyle(.white.opacity(0.35))
-                            }
+                        if let nsImage = previewImage {
+                            Image(nsImage: nsImage)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            Image(systemName: media.kind == .gif ? "photo.on.rectangle" : "film")
+                                .font(.system(size: 26, weight: .light))
+                                .foregroundStyle(Color.uishotInkMuted)
                         }
-                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .onTapGesture(count: 2, perform: onDoubleTap)
-                        .onTapGesture(count: 1, perform: onSingleTap)
-
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .onTapGesture(count: 2, perform: onDoubleTap)
+                    .onTapGesture(count: 1, perform: onSingleTap)
+                }
+                .overlay {
+                    ZStack {
                         CardHoverQuickActions(
                             isVisible: isHovered,
                             viewTooltip: media.kind == .gif ? "Visualizar GIF" : "Visualizar vídeo",
@@ -1472,8 +1539,9 @@ private struct LibraryExportedMediaCard: View {
                         )
 
                         VStack {
-                            HStack {
+                            HStack(spacing: 6) {
                                 Spacer()
+                                CardFormatBadgePill(label: media.kind.badgeLabel)
                                 Menu {
                                     Button(action: onSingleTap) {
                                         Label("Visualizar", systemImage: "eye")
@@ -1512,12 +1580,11 @@ private struct LibraryExportedMediaCard: View {
                                 } label: {
                                     Image(systemName: "ellipsis")
                                         .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(.white.opacity(isHovered ? 0.96 : 0.78))
-                                        .frame(width: 26, height: 26)
-                                        .background(Circle().fill(Color.black.opacity(isHovered ? 0.72 : 0.52)))
-                                        .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
+                                        .foregroundStyle(Color.primary)
+                                        .frame(width: 28, height: 28)
+                                        .modifier(CardFloatingGlassCircleModifier(accentFill: nil))
                                 }
-                                .tint(.white)
+                                .tint(Color.uishotInk)
                                 .menuStyle(.borderlessButton)
                                 .menuIndicator(.hidden)
                                 .fixedSize()
@@ -1529,28 +1596,21 @@ private struct LibraryExportedMediaCard: View {
                             Spacer()
 
                             HStack {
-                                HStack(spacing: 4) {
-                                    if media.kind == .gif {
-                                        Circle()
-                                            .fill(Color.uishotBrand)
-                                            .frame(width: 5, height: 5)
-                                    }
-                                    Text("\(media.kind.badgeLabel) · \(FlowExporter.formatDuration(media.duration))")
-                                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                                        .foregroundStyle(.white)
-                                }
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Capsule(style: .continuous).fill(Color.black.opacity(0.68)))
+                                Text("\(media.kind.badgeLabel) · \(FlowExporter.formatDuration(media.duration))")
+                                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(Color.primary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3.5)
+                                    .modifier(CardFloatingGlassCapsuleModifier())
 
                                 Spacer()
 
                                 Text(media.formattedSize)
                                     .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                                    .foregroundStyle(.white.opacity(0.92))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(Capsule(style: .continuous).fill(Color.black.opacity(0.68)))
+                                    .foregroundStyle(Color.primary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3.5)
+                                    .modifier(CardFloatingGlassCapsuleModifier())
                             }
                             .padding(8)
                             .allowsHitTesting(false)
@@ -1560,7 +1620,7 @@ private struct LibraryExportedMediaCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.white.opacity(isHovered ? 0.38 : 0.14), lineWidth: 1)
+                        .strokeBorder(isHovered ? Color.uishotBorderStrong : Color.uishotBorder, lineWidth: 1)
                 )
                 .shadow(color: .black.opacity(isHovered ? 0.42 : 0.28), radius: isHovered ? 14 : 8, y: 4)
                 .onHover { hovering in
@@ -1578,7 +1638,7 @@ private struct LibraryExportedMediaCard: View {
                     TextField("Nome do arquivo", text: $nameDraft)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.95))
+                        .foregroundStyle(Color.uishotInk)
                         .lineLimit(1)
                         .focused($isNameFocused)
                         .onSubmit { commitName() }
@@ -1586,7 +1646,7 @@ private struct LibraryExportedMediaCard: View {
 
                 Text("\(media.kind.badgeLabel) · \(FlowExporter.formatDuration(media.duration)) · \(media.formattedSize)")
                     .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Color.uishotInkSecondary)
                     .lineLimit(1)
             }
             .padding(.horizontal, 2)
@@ -1638,7 +1698,7 @@ private struct LibraryTakeCard: View {
                 .overlay {
                     ZStack {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Color.white.opacity(0.06))
+                            .fill(Color.uishotSubtleFill)
 
                         if let nsImage = NSImage(contentsOf: take.thumbnailURL) {
                             Image(nsImage: nsImage)
@@ -1647,22 +1707,27 @@ private struct LibraryTakeCard: View {
                         } else {
                             Image(systemName: "film")
                                 .font(.system(size: 26, weight: .light))
-                                .foregroundStyle(.white.opacity(0.35))
+                                .foregroundStyle(Color.uishotInkMuted)
                         }
-
+                    }
+                }
+                .overlay {
+                    ZStack {
                         if isHovered {
                             Text("Abrir na ilha")
                                 .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(Capsule(style: .continuous).fill(Color.black.opacity(0.72)))
+                                .foregroundStyle(Color.primary)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 7)
+                                .modifier(CardFloatingGlassCapsuleModifier())
+                                .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
                                 .allowsHitTesting(false)
                         }
 
                         VStack {
-                            HStack {
+                            HStack(spacing: 6) {
                                 Spacer()
+                                CardFormatBadgePill(label: "VÍDEO")
                                 Menu {
                                     Button(action: onOpen) {
                                         Label("Abrir na ilha", systemImage: "slider.horizontal.3")
@@ -1688,12 +1753,11 @@ private struct LibraryTakeCard: View {
                                 } label: {
                                     Image(systemName: "ellipsis")
                                         .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(.white.opacity(isHovered ? 0.96 : 0.78))
-                                        .frame(width: 26, height: 26)
-                                        .background(Circle().fill(Color.black.opacity(isHovered ? 0.72 : 0.52)))
-                                        .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
+                                        .foregroundStyle(Color.primary)
+                                        .frame(width: 28, height: 28)
+                                        .modifier(CardFloatingGlassCircleModifier(accentFill: nil))
                                 }
-                                .tint(.white)
+                                .tint(Color.uishotInk)
                                 .menuStyle(.borderlessButton)
                                 .menuIndicator(.hidden)
                                 .fixedSize()
@@ -1706,10 +1770,10 @@ private struct LibraryTakeCard: View {
                             HStack {
                                 Text(FlowExporter.formatDuration(take.duration))
                                     .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(Capsule(style: .continuous).fill(Color.black.opacity(0.68)))
+                                    .foregroundStyle(Color.primary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3.5)
+                                    .modifier(CardFloatingGlassCapsuleModifier())
 
                                 Spacer()
 
@@ -1720,10 +1784,10 @@ private struct LibraryTakeCard: View {
                                         if take.hasTranscript { Image(systemName: "captions.bubble.fill") }
                                     }
                                     .font(.system(size: 9.5))
-                                    .foregroundStyle(.white.opacity(0.92))
-                                    .padding(.horizontal, 7)
+                                    .foregroundStyle(Color.primary)
+                                    .padding(.horizontal, 8)
                                     .padding(.vertical, 3.5)
-                                    .background(Capsule(style: .continuous).fill(Color.black.opacity(0.68)))
+                                    .modifier(CardFloatingGlassCapsuleModifier())
                                 }
                             }
                             .padding(8)
@@ -1735,7 +1799,7 @@ private struct LibraryTakeCard: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(
-                            isHovered ? Color.uishotBrand.opacity(0.85) : Color.white.opacity(0.14),
+                            isHovered ? Color.uishotBrand.opacity(0.85) : Color.uishotBorder,
                             lineWidth: isHovered ? 1.5 : 1
                         )
                 )
@@ -1757,7 +1821,7 @@ private struct LibraryTakeCard: View {
                     TextField("Nome do vídeo", text: $nameDraft)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.95))
+                        .foregroundStyle(Color.uishotInk)
                         .lineLimit(1)
                         .focused($isNameFocused)
                         .onSubmit { commitName() }
@@ -1765,7 +1829,7 @@ private struct LibraryTakeCard: View {
 
                 Text("Projeto · \(take.stepCount) \(take.stepCount == 1 ? "passo" : "passos") · \(take.formattedDate)")
                     .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Color.uishotInkSecondary)
                     .lineLimit(1)
             }
             .padding(.horizontal, 2)
@@ -1819,7 +1883,7 @@ private struct ExpandedExportedMediaStageView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
+                                    .strokeBorder(Color.uishotBorderStrong, lineWidth: 0.75)
                             )
                             .shadow(color: .black.opacity(0.45), radius: 28, y: 12)
                     } else {
@@ -1827,7 +1891,7 @@ private struct ExpandedExportedMediaStageView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
+                                    .strokeBorder(Color.uishotBorderStrong, lineWidth: 0.75)
                             )
                             .shadow(color: .black.opacity(0.45), radius: 28, y: 12)
                             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -1842,7 +1906,7 @@ private struct ExpandedExportedMediaStageView: View {
 
                 Text("Clique duas vezes para abrir na visualização do sistema · Esc para voltar")
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .foregroundStyle(Color.uishotInkMuted)
                     .padding(.bottom, 16)
             }
         }
@@ -1943,7 +2007,7 @@ private struct LibraryBreadcrumbLink: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(.white.opacity(isHovered ? 1.0 : 0.58))
+                .foregroundStyle(isHovered ? Color.uishotInk : Color.uishotInkSecondary)
                 .lineLimit(1)
         }
         .buttonStyle(.plain)
@@ -1970,7 +2034,7 @@ private struct LibraryFilterCapsule: View {
                 } label: {
                     Text(filter.rawValue)
                         .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(.white.opacity(isSelected ? 1.0 : 0.72))
+                        .foregroundStyle(isSelected ? Color.white : Color.uishotInkSecondary)
                         .padding(.horizontal, 11)
                         .frame(height: 22)
                         .background {
@@ -1993,11 +2057,11 @@ private struct LibraryFilterCapsule: View {
         .frame(height: 28)
         .background(
             Capsule(style: .continuous)
-                .fill(Color.white.opacity(0.10))
+                .fill(Color.uishotSubtleFill)
         )
         .overlay(
             Capsule(style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
         )
     }
 }
@@ -2021,7 +2085,7 @@ private struct LibraryActionCapsuleButton: View {
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(.white.opacity(isProminent || isHovered ? 1.0 : 0.88))
+            .foregroundStyle(isProminent ? Color.white : Color.uishotInk)
             .padding(.horizontal, 12)
             .frame(height: 28)
             .background(
@@ -2029,13 +2093,13 @@ private struct LibraryActionCapsuleButton: View {
                     .fill(
                         isProminent
                             ? Color.uishotBrand.opacity(isHovered ? 0.92 : 1.0)
-                            : Color.white.opacity(isHovered ? 0.16 : 0.10)
+                            : (isHovered ? Color.uishotCardHoverFill : Color.uishotSubtleFill)
                     )
             )
             .overlay(
                 Capsule(style: .continuous)
                     .strokeBorder(
-                        isProminent ? Color.white.opacity(0.22) : Color.white.opacity(0.14),
+                        isProminent ? Color.white.opacity(0.22) : Color.uishotBorder,
                         lineWidth: 0.75
                     )
             )

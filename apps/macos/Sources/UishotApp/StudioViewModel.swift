@@ -19,6 +19,23 @@ enum ToolbarActionMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum CaptureTimerDelay: Int, CaseIterable, Identifiable {
+    case off = 0
+    case three = 3
+    case five = 5
+    case ten = 10
+
+    var id: Int { rawValue }
+
+    var shortLabel: String {
+        self == .off ? "Off" : "\(rawValue)s"
+    }
+
+    var menuLabel: String {
+        self == .off ? "Desligado" : "\(rawValue) segundos"
+    }
+}
+
 enum AspectRatioPreset: String, CaseIterable, Identifiable {
     case free = "Livre"
     case r16x9 = "16:9"
@@ -172,8 +189,10 @@ final class StudioViewModel {
     private static let autoCheckUpdatesDefaultsKey = "autoCheckUpdates"
     private static let selectedMicDefaultsKey = "selectedMicId"
     private static let selectedCameraDefaultsKey = "selectedCameraId"
+    private static let webcamAutoFramingDefaultsKey = "webcamAutoFramingEnabled"
     private static let recordingQualityDefaultsKey = "recordingQuality"
     private static let projectsLibraryDefaultsKey = "projectsLibraryDirectory"
+    private static let captureTimerDefaultsKey = "captureTimerDelay"
 
     let engine: UishotEngine
     let presets: [FfiPreset]
@@ -191,6 +210,8 @@ final class StudioViewModel {
     private var autoDownloadFailed: Bool = false
 
     var autoCheckUpdates: Bool = true
+    var appAppearance: AppAppearance = .system
+    private static let appAppearanceDefaultsKey = "appAppearance"
     var updateState: UpdateCheckState = .idle
     private var periodicUpdateTask: Task<Void, Never>?
 
@@ -224,7 +245,21 @@ final class StudioViewModel {
     var selectedPresetIds: Set<String> = ["mobile-app", "tablet-app", "desktop-app"]
     var selectedThemes: Set<String> = ["light", "dark"]
     var scale: UInt8 = 2
-    var fullPage: Bool = false
+    var fullPage: Bool = false {
+        didSet {
+            if fullPage && isRegionSelectionMode {
+                clearRegionSelection()
+            }
+        }
+    }
+    var isRegionSelectionMode: Bool = false
+    var regionSelectionRect: CGRect? = nil
+    var captureTimerDelay: CaptureTimerDelay = .off
+    var captureCountdownRemaining: Int? = nil
+    var captureCountdownTotal: Int = 0
+    var captureCountdownIsRecording: Bool = false
+    var isCountdownActive: Bool { captureCountdownRemaining != nil }
+    private var captureCountdownTask: Task<Void, Never>?
     var format: String = "png"
     var optimizePng: Bool = false
     var concurrency: Int = 4
@@ -277,6 +312,7 @@ final class StudioViewModel {
     private var desktopHasExtractedPaletteForTarget: Bool = false
     private var desktopRecordingStartedFromHUD: Bool = false
     private let desktopHUDController = DesktopFloatingHUDController()
+    private let desktopRegionOverlayController = DesktopRegionOverlayController()
     private var desktopHudFeedbackTask: Task<Void, Never>?
     private var desktopLastEncodeUptime: TimeInterval = -1
 
@@ -290,6 +326,9 @@ final class StudioViewModel {
     var toolbarActionMode: ToolbarActionMode = .capture {
         didSet {
             if oldValue != toolbarActionMode {
+                if toolbarActionMode == .record && isRegionSelectionMode {
+                    clearRegionSelection()
+                }
                 syncCameraPreviewState()
             }
         }
@@ -346,6 +385,7 @@ final class StudioViewModel {
     var selectedCameraId: String = ""
     var lastNonEmptyCameraId: String = "default"
     var webcamConfig = WebcamConfig()
+    var isWebcamAutoFramingEnabled: Bool = false
     var isWebcamActive: Bool = false
     var liveWebcamImage: CGImage?
     var cameraWarning: String?
@@ -453,6 +493,20 @@ final class StudioViewModel {
             self.autoCheckUpdates = UserDefaults.standard.bool(forKey: Self.autoCheckUpdatesDefaultsKey)
         }
 
+        if let rawAppearance = UserDefaults.standard.string(forKey: Self.appAppearanceDefaultsKey),
+           let parsed = AppAppearance(rawValue: rawAppearance) {
+            self.appAppearance = parsed
+        } else {
+            self.appAppearance = .system
+        }
+
+        if UserDefaults.standard.object(forKey: Self.captureTimerDefaultsKey) != nil,
+           let parsedDelay = CaptureTimerDelay(rawValue: UserDefaults.standard.integer(forKey: Self.captureTimerDefaultsKey)) {
+            self.captureTimerDelay = parsedDelay
+        } else {
+            self.captureTimerDelay = .off
+        }
+
         if self.autoCheckUpdates {
             self.startPeriodicUpdateChecks()
         }
@@ -479,6 +533,7 @@ final class StudioViewModel {
            let parsedQuality = RecordingQuality(rawValue: savedQuality) {
             self.recordingQuality = parsedQuality
         }
+        self.isWebcamAutoFramingEnabled = UserDefaults.standard.bool(forKey: Self.webcamAutoFramingDefaultsKey)
 
         if !self.showProjectsFolderOnboarding {
             self.refreshSavedTakes()
@@ -564,6 +619,12 @@ final class StudioViewModel {
         }
     }
 
+    func setWebcamAutoFramingEnabled(_ enabled: Bool) {
+        isWebcamAutoFramingEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.webcamAutoFramingDefaultsKey)
+        cameraRecorder?.setAutoFraming(enabled)
+    }
+
     func setWebcamEnabled(_ enabled: Bool) {
         if enabled {
             let target = lastNonEmptyCameraId.isEmpty ? "default" : lastNonEmptyCameraId
@@ -621,6 +682,12 @@ final class StudioViewModel {
         isEditingAddress = false
         urlText = service.url
         loadUrlInPreview()
+    }
+
+    func setAppAppearance(_ appearance: AppAppearance) {
+        appAppearance = appearance
+        UserDefaults.standard.set(appearance.rawValue, forKey: Self.appAppearanceDefaultsKey)
+        NSApp?.appearance = appearance.nsAppearance
     }
 
     func setAutoCheckUpdates(_ enabled: Bool) {
@@ -1218,7 +1285,53 @@ final class StudioViewModel {
         }
     }
 
+    func setCaptureTimerDelay(_ delay: CaptureTimerDelay) {
+        captureTimerDelay = delay
+        UserDefaults.standard.set(delay.rawValue, forKey: Self.captureTimerDefaultsKey)
+    }
+
+    func cancelCaptureCountdown() {
+        captureCountdownTask?.cancel()
+        captureCountdownTask = nil
+        captureCountdownRemaining = nil
+        captureCountdownTotal = 0
+        captureCountdownIsRecording = false
+    }
+
+    private func runWithOptionalTimer(isRecording: Bool, action: @escaping @MainActor () -> Void) {
+        if captureTimerDelay == .off {
+            action()
+            return
+        }
+        cancelCaptureCountdown()
+        let total = captureTimerDelay.rawValue
+        captureCountdownTotal = total
+        captureCountdownRemaining = total
+        captureCountdownIsRecording = isRecording
+
+        captureCountdownTask = Task { @MainActor [weak self] in
+            var remaining = total
+            while remaining > 0 {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self else { return }
+                remaining -= 1
+                if remaining > 0 {
+                    self.captureCountdownRemaining = remaining
+                }
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.captureCountdownRemaining = nil
+            self.captureCountdownTask = nil
+            self.captureCountdownTotal = 0
+            self.captureCountdownIsRecording = false
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled else { return }
+            action()
+        }
+    }
+
     func closeLiveSession() {
+        cancelCaptureCountdown()
         if isRecordingFlow {
             stopFlowRecording()
         } else {
@@ -1245,6 +1358,17 @@ final class StudioViewModel {
     }
 
     func startFlowRecording() {
+        if isCountdownActive {
+            cancelCaptureCountdown()
+            return
+        }
+        guard canRecord, !isRecordingFlow else { return }
+        runWithOptionalTimer(isRecording: true) { [weak self] in
+            self?.executeFlowRecording()
+        }
+    }
+
+    private func executeFlowRecording() {
         if captureChannel == .desktop {
             startDesktopFlowRecording()
             return
@@ -1529,7 +1653,10 @@ final class StudioViewModel {
             }
             let recorder = FlowCameraRecorder()
             do {
-                try recorder.start(deviceId: deviceId) { [weak self] image, jpegData in
+                try recorder.start(
+                    deviceId: deviceId,
+                    autoFraming: self.isWebcamAutoFramingEnabled
+                ) { [weak self] image, jpegData in
                     Task { @MainActor [weak self] in
                         guard let self else { return }
                         let allowStandby = self.toolbarActionMode == .record && !self.showFlowReviewSheet && !self.selectedCameraId.isEmpty
@@ -1734,6 +1861,8 @@ final class StudioViewModel {
     }
 
     func openLibraryOverview() {
+        cancelCaptureCountdown()
+        clearRegionSelection()
         showDesktopPickerOverlay = false
         openedLibrarySessionId = nil
         expandedLibraryPreview = nil
@@ -2146,7 +2275,6 @@ final class StudioViewModel {
                     self.webcamConfig = loaded.webcamConfig
                     self.activeFlowExportPreset = loaded.exportPreset
                     self.lastRecordedFlow = loaded.session
-                    self.showLibraryOverlay = false
                     self.showFlowReviewSheet = true
                     self.syncCameraPreviewState()
                 }
@@ -2628,9 +2756,377 @@ final class StudioViewModel {
         }
     }
 
-    func startCapture() {
+    var canSelectRegion: Bool {
+        guard !isBusy && !isRecordingFlow && toolbarActionMode == .capture else { return false }
         if captureChannel == .desktop {
-            startDesktopStillCapture()
+            return desktopTarget != nil
+        }
+        return previewImage != nil
+    }
+
+    var regionSelectionPixelSize: (width: Int, height: Int)? {
+        guard let norm = regionSelectionRect else { return nil }
+        let logical: CGSize
+        let scaleValue: CGFloat
+        if captureChannel == .desktop {
+            logical = desktopTarget?.logicalSize ?? desktopPreviewLogicalSize
+            scaleValue = CGFloat(max(1, desktopScale))
+        } else {
+            logical = previewCssSize
+            scaleValue = CGFloat(max(1, Int(scale)))
+        }
+        let w = max(1, Int((norm.width * logical.width * scaleValue).rounded()))
+        let h = max(1, Int((norm.height * logical.height * scaleValue).rounded()))
+        return (w, h)
+    }
+
+    func toggleRegionSelectionMode() {
+        if isRegionSelectionMode {
+            clearRegionSelection()
+        } else {
+            guard canSelectRegion else { return }
+            fullPage = false
+            isRegionSelectionMode = true
+            regionSelectionRect = CGRect(x: 0.25, y: 0.25, width: 0.50, height: 0.50)
+
+            if captureChannel == .desktop && desktopTarget?.isDisplay == true {
+                if !isDesktopFloatingHUDVisible {
+                    enterDesktopFloatingHUD(hideMainWindow: true)
+                }
+                desktopRegionOverlayController.show(vm: self, displayID: desktopTarget?.displayIDForScreen)
+                desktopHUDController.orderFrontIfVisible()
+            }
+        }
+    }
+
+    func clearRegionSelection() {
+        isRegionSelectionMode = false
+        regionSelectionRect = nil
+        desktopRegionOverlayController.hide()
+    }
+
+    func captureSelectedRegion(copyToClipboard: Bool = false) {
+        if isCountdownActive {
+            cancelCaptureCountdown()
+            return
+        }
+        guard let normRect = regionSelectionRect,
+              !isBusy,
+              normRect.width >= 0.005,
+              normRect.height >= 0.005 else {
+            return
+        }
+        runWithOptionalTimer(isRecording: false) { [weak self] in
+            self?.executeSelectedRegionCapture(copyToClipboard: copyToClipboard)
+        }
+    }
+
+    private func executeSelectedRegionCapture(copyToClipboard: Bool) {
+        guard let normRect = regionSelectionRect,
+              !isBusy,
+              normRect.width >= 0.005,
+              normRect.height >= 0.005 else {
+            return
+        }
+
+        showLibraryOverlay = false
+        errorMessage = nil
+        savedAllFeedback = false
+        isBusy = true
+
+        if captureChannel == .desktop, let target = desktopTarget {
+            let scaleValue = max(1, min(3, desktopScale))
+            let includeShadow = target.isDisplay ? false : desktopIncludeWindowShadow
+            let opaqueBg = target.isDisplay ? false : desktopOpaqueWindowBackground
+            let includeCursor = desktopShowSystemCursorInShot
+            let fromHUD = isDesktopFloatingHUDVisible
+            let rawUrl = "desktop://\(target.displayLabelForSession)"
+            let active = ensureActiveSession(forUrl: rawUrl)
+            runCounter += 1
+            let runDir = active.folderURL
+                .appendingPathComponent("shots", isDirectory: true)
+                .appendingPathComponent(String(format: "run-%03d_recorte", runCounter), isDirectory: true)
+            let thumbsDir = runDir.appendingPathComponent(".thumbs", isDirectory: true)
+            let activeId = active.id
+            let logicalSize = target.logicalSize
+
+            if target.isDisplay {
+                desktopRegionOverlayController.hide()
+            }
+
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    if target.isDisplay {
+                        try? await Task.sleep(for: .milliseconds(50))
+                    }
+                    let sourceImage = try await DesktopStillCapture.captureImage(
+                        target: target,
+                        scale: scaleValue,
+                        includeWindowShadow: includeShadow,
+                        opaqueWindowBackground: opaqueBg,
+                        includeCursor: includeCursor,
+                        preserveExactFrameForCrop: true
+                    )
+                    guard let cropped = Self.cropCGImage(sourceImage, normalizedRect: normRect) else {
+                        throw DesktopCaptureError.captureFailed("Não foi possível recortar a área selecionada.")
+                    }
+                    let shot = try await Self.persistRegionShot(
+                        cropped: cropped,
+                        theme: "desktop",
+                        scale: UInt8(scaleValue),
+                        cssWidth: max(1, Int((normRect.width * logicalSize.width).rounded())),
+                        cssHeight: max(1, Int((normRect.height * logicalSize.height).rounded())),
+                        runDir: runDir,
+                        thumbsDir: thumbsDir
+                    )
+                    self.registerTimelineShot(shot, inSessionId: activeId)
+                    self.clearRegionSelection()
+                    self.isBusy = false
+                    if copyToClipboard {
+                        self.copyShotToClipboard(shot)
+                        if fromHUD {
+                            self.showDesktopHudFeedback("Área copiada para colar")
+                        }
+                    } else if fromHUD {
+                        self.showDesktopHudFeedback("Área salva na sessão")
+                        QuickAccessModel.shared.present(CaptureItem(shot: shot))
+                    } else {
+                        self.showFloatingCaptureStack = true
+                    }
+                } catch {
+                    self.clearRegionSelection()
+                    self.isBusy = false
+                    self.errorMessage = error.localizedDescription
+                    if fromHUD {
+                        self.showDesktopHudFeedback("Falha ao capturar área")
+                    }
+                }
+            }
+            return
+        }
+
+        // Canal Navegador: captura PNG sem perda do viewport atual (fallback para previewImage)
+        let rawUrl = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveUrl = rawUrl.isEmpty ? "about:blank" : rawUrl
+        let active = ensureActiveSession(forUrl: effectiveUrl)
+        runCounter += 1
+        let runDir = active.folderURL
+            .appendingPathComponent("shots", isDirectory: true)
+            .appendingPathComponent(String(format: "run-%03d_recorte", runCounter), isDirectory: true)
+        let thumbsDir = runDir.appendingPathComponent(".thumbs", isDirectory: true)
+        let activeId = active.id
+        let cssSize = previewCssSize
+        let captureScale = scale
+        let themeSnapshot = previewTheme
+        let fallbackImage = previewImage
+        let liveActive = isLiveActive
+        let engineRef = engine
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let sourceImage: CGImage
+                if liveActive {
+                    let tempDir = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("uishot-region-\(UUID().uuidString)", isDirectory: true)
+                    try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+                    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+                    let req = FfiCaptureRequest(
+                        url: effectiveUrl,
+                        presetIds: [],
+                        customPresets: [
+                            FfiCustomPreset(
+                                id: "region",
+                                label: "Recorte",
+                                targetWidth: UInt32(max(240, Int(cssSize.width.rounded()))),
+                                targetHeight: UInt32(max(180, Int(cssSize.height.rounded()))),
+                                preserveCssViewport: true
+                            )
+                        ],
+                        themes: [themeSnapshot],
+                        scale: captureScale,
+                        waitMs: 0,
+                        fullPage: false,
+                        openSelector: nil,
+                        cookieHeader: nil,
+                        format: "png",
+                        optimizePng: false,
+                        concurrency: 1,
+                        outputDir: tempDir.path,
+                        inheritLiveCookies: true
+                    )
+
+                    if let capturedPath = try? await Self.captureSingleLivePNG(engine: engineRef, request: req),
+                       let loaded = Self.loadCGImage(from: URL(fileURLWithPath: capturedPath)) {
+                        sourceImage = loaded
+                    } else if let fallbackImage {
+                        sourceImage = fallbackImage
+                    } else {
+                        throw DesktopCaptureError.captureFailed("Não foi possível obter a imagem da página.")
+                    }
+                } else if let fallbackImage {
+                    sourceImage = fallbackImage
+                } else {
+                    throw DesktopCaptureError.captureFailed("Abra uma página antes de capturar uma área.")
+                }
+
+                guard let cropped = Self.cropCGImage(sourceImage, normalizedRect: normRect) else {
+                    throw DesktopCaptureError.captureFailed("Não foi possível recortar a área selecionada.")
+                }
+
+                let shot = try await Self.persistRegionShot(
+                    cropped: cropped,
+                    theme: themeSnapshot,
+                    scale: captureScale,
+                    cssWidth: max(1, Int((normRect.width * cssSize.width).rounded())),
+                    cssHeight: max(1, Int((normRect.height * cssSize.height).rounded())),
+                    runDir: runDir,
+                    thumbsDir: thumbsDir
+                )
+                self.registerTimelineShot(shot, inSessionId: activeId)
+                self.clearRegionSelection()
+                self.isBusy = false
+                if copyToClipboard {
+                    self.copyShotToClipboard(shot)
+                } else {
+                    self.showFloatingCaptureStack = true
+                }
+            } catch {
+                self.isBusy = false
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    nonisolated private static func captureSingleLivePNG(
+        engine: UishotEngine,
+        request: FfiCaptureRequest
+    ) async throws -> String? {
+        try await withCheckedThrowingContinuation { continuation in
+            let lock = NSLock()
+            var finished = false
+            var capturedPath: String?
+
+            let bridge = CaptureCallbackBridge { event in
+                switch event {
+                case .shot(_, _, _, _, _, _, let shot):
+                    lock.withLock {
+                        capturedPath = shot.filePath
+                    }
+                case .done:
+                    let (shouldResume, path) = lock.withLock { () -> (Bool, String?) in
+                        guard !finished else { return (false, nil) }
+                        finished = true
+                        return (true, capturedPath)
+                    }
+                    if shouldResume {
+                        continuation.resume(returning: path)
+                    }
+                case .cancelled:
+                    let shouldResume = lock.withLock { () -> Bool in
+                        guard !finished else { return false }
+                        finished = true
+                        return true
+                    }
+                    if shouldResume {
+                        continuation.resume(returning: nil)
+                    }
+                case .error(let msg):
+                    let shouldResume = lock.withLock { () -> Bool in
+                        guard !finished else { return false }
+                        finished = true
+                        return true
+                    }
+                    if shouldResume {
+                        continuation.resume(throwing: DesktopCaptureError.captureFailed(msg))
+                    }
+                default:
+                    break
+                }
+            }
+            _ = engine.liveCaptureBatch(request: request, listener: bridge)
+        }
+    }
+
+    nonisolated private static func loadCGImage(from url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+
+    nonisolated private static func cropCGImage(_ image: CGImage, normalizedRect: CGRect) -> CGImage? {
+        let imgW = CGFloat(image.width)
+        let imgH = CGFloat(image.height)
+        guard imgW >= 2, imgH >= 2 else { return nil }
+        let x = min(max(0, (normalizedRect.minX * imgW).rounded()), imgW - 1)
+        let y = min(max(0, (normalizedRect.minY * imgH).rounded()), imgH - 1)
+        let w = min(max(1, (normalizedRect.width * imgW).rounded()), imgW - x)
+        let h = min(max(1, (normalizedRect.height * imgH).rounded()), imgH - y)
+        return image.cropping(to: CGRect(x: x, y: y, width: w, height: h))
+    }
+
+    nonisolated private static func persistRegionShot(
+        cropped: CGImage,
+        theme: String,
+        scale: UInt8,
+        cssWidth: Int,
+        cssHeight: Int,
+        runDir: URL,
+        thumbsDir: URL
+    ) async throws -> StudioShot {
+        try await Task.detached(priority: .userInitiated) {
+            let fm = FileManager.default
+            try fm.createDirectory(at: runDir, withIntermediateDirectories: true)
+            try fm.createDirectory(at: thumbsDir, withIntermediateDirectories: true)
+
+            guard let pngData = DesktopLiveStreamEngine.encodePNG(cropped) else {
+                throw DesktopCaptureError.captureFailed("Não foi possível codificar o recorte PNG.")
+            }
+            let baseName = "recorte-\(cropped.width)x\(cropped.height)"
+            let fileURL = FlowProjectStore.uniqueURL(baseName: baseName, extension: "png", in: runDir)
+            try pngData.write(to: fileURL, options: .atomic)
+
+            let thumbURL = thumbsDir.appendingPathComponent(fileURL.deletingPathExtension().lastPathComponent + ".jpg")
+            if let thumbData = DesktopLiveStreamEngine.encodeThumbnailJPEG(cropped, maxWidth: 480) {
+                try? thumbData.write(to: thumbURL, options: .atomic)
+            }
+            let finalThumbPath = fm.fileExists(atPath: thumbURL.path) ? thumbURL.path : fileURL.path
+
+            var shot = StudioShot(
+                filename: fileURL.lastPathComponent,
+                filePath: fileURL.path,
+                thumbnailPath: finalThumbPath,
+                mime: "image/png",
+                presetId: "custom",
+                theme: theme,
+                scale: scale,
+                cssWidth: UInt32(max(1, cssWidth)),
+                cssHeight: UInt32(max(1, cssHeight)),
+                pixelWidth: UInt32(cropped.width),
+                pixelHeight: UInt32(cropped.height),
+                bytesLen: UInt64(pngData.count),
+                elapsedMs: 0
+            )
+            shot.customName = "Recorte · \(cropped.width)×\(cropped.height)"
+            return shot
+        }.value
+    }
+
+    func startCapture() {
+        if isCountdownActive {
+            cancelCaptureCountdown()
+            return
+        }
+        if isRegionSelectionMode && regionSelectionRect != nil {
+            captureSelectedRegion()
+            return
+        }
+        if captureChannel == .desktop {
+            guard !isBusy, desktopTarget != nil else { return }
+            runWithOptionalTimer(isRecording: false) { [weak self] in
+                self?.executeDesktopStillCapture()
+            }
             return
         }
         guard !isBusy, canCapture else { return }
@@ -2642,6 +3138,14 @@ final class StudioViewModel {
             }
             return
         }
+        runWithOptionalTimer(isRecording: false) { [weak self] in
+            self?.executeBrowserBatchCapture()
+        }
+    }
+
+    private func executeBrowserBatchCapture() {
+        guard !isBusy, canCapture else { return }
+        showLibraryOverlay = false
         let rawUrl = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
         errorMessage = nil
         savedAllFeedback = false
@@ -2720,6 +3224,9 @@ final class StudioViewModel {
     }
 
     func cancelCapture() {
+        if isCountdownActive {
+            cancelCaptureCountdown()
+        }
         pendingRouteQueue.removeAll()
         isMultiRouteCapture = false
         guard let jobId = activeJobId else { return }
@@ -3161,8 +3668,10 @@ final class StudioViewModel {
     func selectCaptureChannel(_ channel: CaptureSourceChannel) {
         guard channel != captureChannel else { return }
         if isRecordingFlow { return }
+        cancelCaptureCountdown()
         captureChannel = channel
         errorMessage = nil
+        clearRegionSelection()
         if channel == .browser {
             showDesktopPickerOverlay = false
             exitDesktopFloatingHUD(restoreMainWindow: false)
@@ -3178,6 +3687,8 @@ final class StudioViewModel {
 
     func openDesktopPicker() {
         guard !isRecordingFlow else { return }
+        cancelCaptureCountdown()
+        clearRegionSelection()
         showLibraryOverlay = false
         showDesktopPickerOverlay = true
         refreshDesktopSources()
@@ -3246,7 +3757,13 @@ final class StudioViewModel {
         desktopHUDController.recenterIfNeeded(displayID: desktopTarget?.displayIDForScreen)
     }
 
+    func updateDesktopFloatingHUDSize(_ size: CGSize) {
+        desktopHUDController.updateContentSize(size, displayID: desktopTarget?.displayIDForScreen)
+    }
+
     func exitDesktopFloatingHUD(restoreMainWindow: Bool, openPicker: Bool = false) {
+        cancelCaptureCountdown()
+        clearRegionSelection()
         isDesktopFloatingHUDVisible = false
         desktopHudFeedbackTask?.cancel()
         desktopHudFeedback = nil
@@ -3276,9 +3793,9 @@ final class StudioViewModel {
 
     private func desktopMaxWidth(for quality: RecordingQuality) -> Int {
         switch quality {
-        case .web: return 1280
-        case .high: return 1920
-        case .ultra: return 2560
+        case .web: return 1440
+        case .high: return 2560
+        case .ultra: return 3840
         }
     }
 
@@ -3305,8 +3822,8 @@ final class StudioViewModel {
             do {
                 try await streamRef.start(
                     target: target,
-                    maxWidth: 1600,
-                    fps: 15,
+                    maxWidth: 2880,
+                    fps: 24,
                     showsCursor: true,
                     includeWindowShadow: includeShadow,
                     onFrame: { [weak self] cgImage, logicalSize in
@@ -3346,15 +3863,15 @@ final class StudioViewModel {
         let streamRef = desktopStream
         Task {
             await streamRef.update(
-                maxWidth: 1600,
-                fps: 15,
+                maxWidth: 2880,
+                fps: 24,
                 showsCursor: true,
                 includeWindowShadow: includeShadow
             )
         }
     }
 
-    private func startDesktopStillCapture() {
+    private func executeDesktopStillCapture() {
         guard !isBusy, let target = desktopTarget else { return }
         isBusy = true
         errorMessage = nil
@@ -3452,6 +3969,7 @@ final class StudioViewModel {
 
     private func startDesktopFlowRecording() {
         guard let target = desktopTarget, !isRecordingFlow else { return }
+        clearRegionSelection()
         showLibraryOverlay = false
         showDesktopPickerOverlay = false
         errorMessage = nil
@@ -3778,6 +4296,7 @@ final class StudioViewModel {
     func cleanupSessionFiles() {
         desktopCursorTask?.cancel()
         desktopCursorTask = nil
+        desktopRegionOverlayController.hide()
         desktopHUDController.hide(restoreMainWindow: false)
         Task {
             await desktopStream.stop()

@@ -55,10 +55,10 @@ struct DesktopSourcePickerOverlayView: View {
 
     var body: some View {
         ZStack {
-            // Fundo translúcido escuro estilo Sessões, mantendo a barra superior visível.
+            // Fundo translúcido adaptativo estilo Sessões, mantendo a barra superior visível.
             Rectangle()
-                .fill(Color.black.opacity(0.76))
-                .background(.ultraThinMaterial)
+                .fill(.ultraThinMaterial)
+                .overlay(Color.uishotOverlayBackdrop)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -77,12 +77,12 @@ struct DesktopSourcePickerOverlayView: View {
                 HStack(spacing: 10) {
                     Text("Telas e janelas")
                         .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.92))
+                        .foregroundStyle(Color.uishotInk)
 
                     if !summaryText.isEmpty {
                         Text(summaryText)
                             .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.50))
+                            .foregroundStyle(Color.uishotInkMuted)
                             .lineLimit(1)
                     }
 
@@ -91,9 +91,9 @@ struct DesktopSourcePickerOverlayView: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.76))
+                            .foregroundStyle(Color.uishotInkSecondary)
                             .frame(width: 24, height: 24)
-                            .background(Circle().fill(Color.white.opacity(0.08)))
+                            .background(Circle().fill(Color.uishotSubtleFill))
                     }
                     .buttonStyle(.plain)
                     .disabled(vm.isLoadingDesktopSources)
@@ -107,18 +107,18 @@ struct DesktopSourcePickerOverlayView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "magnifyingglass")
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(.white.opacity(0.55))
+                                .foregroundStyle(Color.uishotInkMuted)
                             TextField("Buscar telas ou janelas", text: $searchText)
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 12.5))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.uishotInk)
                             if !searchText.isEmpty {
                                 Button {
                                     searchText = ""
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
                                         .font(.system(size: 11))
-                                        .foregroundStyle(.white.opacity(0.5))
+                                        .foregroundStyle(Color.uishotInkMuted)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -127,11 +127,11 @@ struct DesktopSourcePickerOverlayView: View {
                         .frame(width: 220, height: 28)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(Color.white.opacity(0.10))
+                                .fill(Color.uishotSubtleFill)
                         )
                         .overlay(
                             Capsule(style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                                .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
                         )
                     }
 
@@ -140,10 +140,10 @@ struct DesktopSourcePickerOverlayView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.82))
+                            .foregroundStyle(Color.uishotInk)
                             .frame(width: 28, height: 28)
-                            .background(Circle().fill(Color.white.opacity(0.10)))
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
+                            .background(Circle().fill(Color.uishotSubtleFill))
+                            .overlay(Circle().strokeBorder(Color.uishotBorder, lineWidth: 0.75))
                     }
                     .buttonStyle(.plain)
                     .help("Fechar seletor (Esc)")
@@ -162,7 +162,6 @@ struct DesktopSourcePickerOverlayView: View {
                     sourcesGridView
                 }
             }
-            .environment(\.colorScheme, .dark)
         }
     }
 
@@ -176,25 +175,25 @@ struct DesktopSourcePickerOverlayView: View {
 
                 Text("Permita a Gravação de Tela")
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.uishotInk)
 
                 Text("Para listar, capturar e gravar janelas ou telas do seu Mac, ative o uishot em Ajustes do Sistema, Privacidade e Segurança, Gravação de Tela.")
                     .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.72))
+                    .foregroundStyle(Color.uishotInkSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 440)
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Já aparece ativado na lista?")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.86))
+                        .foregroundStyle(Color.uishotInk)
                     Text("Após atualizar ou recompilar o app, o macOS pode manter a permissão presa à versão anterior. Selecione o uishot na lista, remova com (−), adicione novamente com (+) e clique em Reiniciar uishot.")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(Color.uishotInkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("App atual: \(Bundle.main.bundleURL.path)")
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .foregroundStyle(Color.uishotInkMuted)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
@@ -204,10 +203,10 @@ struct DesktopSourcePickerOverlayView: View {
                 .frame(maxWidth: 440, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.white.opacity(0.055))
+                        .fill(Color.uishotSubtleFill)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75)
+                                .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
                         )
                 )
 
@@ -244,7 +243,7 @@ struct DesktopSourcePickerOverlayView: View {
                             Text("Reiniciar uishot")
                                 .font(.system(size: 12.5, weight: .medium))
                         }
-                        .foregroundStyle(.white.opacity(0.92))
+                        .foregroundStyle(Color.uishotInk)
                         .padding(.horizontal, 16)
                         .frame(height: 36)
                         .modifier(FlowGlassCapsuleModifier(isInteractive: true))
@@ -256,7 +255,7 @@ struct DesktopSourcePickerOverlayView: View {
                     } label: {
                         Text("Tentar novamente")
                             .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.92))
+                            .foregroundStyle(Color.uishotInk)
                             .padding(.horizontal, 16)
                             .frame(height: 36)
                             .modifier(FlowGlassCapsuleModifier(isInteractive: true))
@@ -268,10 +267,10 @@ struct DesktopSourcePickerOverlayView: View {
             .padding(32)
             .background(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Color.white.opacity(0.06))
+                    .fill(Color.uishotCardFill)
                     .overlay(
                         RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+                            .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
                     )
             )
             .padding(.horizontal, 24)
@@ -286,7 +285,7 @@ struct DesktopSourcePickerOverlayView: View {
                 .controlSize(.regular)
             Text("Carregando telas e janelas…")
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white.opacity(0.75))
+                .foregroundStyle(Color.uishotInkSecondary)
             Spacer()
         }
     }
@@ -296,14 +295,14 @@ struct DesktopSourcePickerOverlayView: View {
             Spacer()
             Image(systemName: "macwindow.on.rectangle")
                 .font(.system(size: 32, weight: .light))
-                .foregroundStyle(.white.opacity(0.45))
+                .foregroundStyle(Color.uishotInkMuted)
             Text("Nenhuma tela ou janela encontrada")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.uishotInk)
             if !trimmedQuery.isEmpty {
                 Text("Tente limpar a busca ou atualizar a lista.")
                     .font(.system(size: 12.5))
-                    .foregroundStyle(.white.opacity(0.58))
+                    .foregroundStyle(Color.uishotInkSecondary)
             }
             Spacer()
         }
@@ -317,10 +316,10 @@ struct DesktopSourcePickerOverlayView: View {
                         HStack(spacing: 8) {
                             Label("Telas", systemImage: "display")
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.72))
+                                .foregroundStyle(Color.uishotInkSecondary)
                             Text("Abre com HUD flutuante na parte inferior")
                                 .font(.system(size: 11))
-                                .foregroundStyle(.white.opacity(0.42))
+                                .foregroundStyle(Color.uishotInkMuted)
                         }
 
                         LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 22) {
@@ -348,7 +347,7 @@ struct DesktopSourcePickerOverlayView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Label("Janelas", systemImage: "macwindow")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.72))
+                            .foregroundStyle(Color.uishotInkSecondary)
 
                         LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 22) {
                             ForEach(filteredWindows) { window in
@@ -393,7 +392,7 @@ private struct DesktopPickerFilterCapsule: View {
                 } label: {
                     Text(item.rawValue)
                         .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(.white.opacity(isSelected ? 1.0 : 0.68))
+                        .foregroundStyle(isSelected ? .white : Color.uishotInkSecondary)
                         .padding(.horizontal, 10)
                         .frame(height: 22)
                         .background {
@@ -412,11 +411,11 @@ private struct DesktopPickerFilterCapsule: View {
         .frame(height: 28)
         .background(
             Capsule(style: .continuous)
-                .fill(Color.white.opacity(0.10))
+                .fill(Color.uishotSubtleFill)
         )
         .overlay(
             Capsule(style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
         )
     }
 }
@@ -438,7 +437,7 @@ private struct DesktopSourceCard: View {
             VStack(alignment: .leading, spacing: 9) {
                 ZStack(alignment: .topLeading) {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.black.opacity(0.45))
+                        .fill(Color.uishotMediaWell)
 
                     if let thumbnail {
                         Image(nsImage: thumbnail)
@@ -450,7 +449,7 @@ private struct DesktopSourceCard: View {
                         VStack {
                             Image(systemName: fallbackSymbol)
                                 .font(.system(size: 28, weight: .light))
-                                .foregroundStyle(.white.opacity(0.45))
+                                .foregroundStyle(Color.uishotInkMuted)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -479,7 +478,7 @@ private struct DesktopSourceCard: View {
                         .strokeBorder(
                             isSelected
                                 ? Color.uishotBrand
-                                : (isHovered ? Color.white.opacity(0.38) : Color.white.opacity(0.12)),
+                                : (isHovered ? Color.uishotBorderStrong : Color.uishotBorder),
                             lineWidth: isSelected ? 2 : 0.75
                         )
                 )
@@ -496,24 +495,24 @@ private struct DesktopSourceCard: View {
                     } else {
                         Image(systemName: fallbackSymbol)
                             .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(isSelected ? Color.uishotBrand : .white.opacity(0.75))
+                            .foregroundStyle(isSelected ? Color.uishotBrand : Color.uishotInkSecondary)
                             .frame(width: 22, height: 22)
                             .background(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Color.white.opacity(0.08))
+                                    .fill(Color.uishotSubtleFill)
                             )
                     }
 
                     VStack(alignment: .leading, spacing: 1) {
                         Text(title)
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.95))
+                            .foregroundStyle(Color.uishotInk)
                             .lineLimit(1)
                             .truncationMode(.tail)
 
                         Text(subtitle)
                             .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.55))
+                            .foregroundStyle(Color.uishotInkSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }

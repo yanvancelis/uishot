@@ -7,11 +7,14 @@ private final class DesktopHUDPanel: NSPanel {
 }
 
 @MainActor
-final class DesktopFloatingHUDController {
+final class DesktopFloatingHUDController: NSObject, NSWindowDelegate {
     private var panel: DesktopHUDPanel?
     private weak var cachedMainWindow: NSWindow?
     private var hostingView: NSHostingView<DesktopFloatingHUDView>?
     private var lastDisplayID: CGDirectDisplayID?
+    private var anchoredBottomY: CGFloat?
+    private var anchoredMidX: CGFloat?
+    private var isProgrammaticResize = false
 
     private func resolveMainWindow() -> NSWindow? {
         if let cachedMainWindow, !cachedMainWindow.isSheet {
@@ -36,6 +39,14 @@ final class DesktopFloatingHUDController {
         return NSScreen.main ?? NSScreen.screens[0]
     }
 
+    nonisolated func windowDidMove(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            guard !isProgrammaticResize, let panel else { return }
+            anchoredBottomY = panel.frame.minY
+            anchoredMidX = panel.frame.midX
+        }
+    }
+
     func show(vm: StudioViewModel, displayID: CGDirectDisplayID?, hideMainWindow: Bool) {
         lastDisplayID = displayID
         if let mainWin = resolveMainWindow() {
@@ -53,14 +64,22 @@ final class DesktopFloatingHUDController {
         }
 
         let host = NSHostingView(rootView: DesktopFloatingHUDView(vm: vm))
-        host.translatesAutoresizingMaskIntoConstraints = false
+        host.sizingOptions = []
+        host.translatesAutoresizingMaskIntoConstraints = true
+        host.autoresizingMask = [.width, .height]
+
         let fitting = host.fittingSize
-        let initialSize = NSSize(width: max(360, fitting.width), height: max(92, fitting.height))
+        let initialSize = NSSize(width: max(360, ceil(fitting.width) + 20), height: max(68, ceil(fitting.height) + 12))
 
         let screen = resolveScreen(for: displayID)
+        let startBottomY = screen.visibleFrame.minY + 28
+        let startMidX = screen.visibleFrame.midX
+        anchoredBottomY = startBottomY
+        anchoredMidX = startMidX
+
         let origin = CGPoint(
-            x: screen.visibleFrame.midX - initialSize.width / 2,
-            y: screen.visibleFrame.minY + 28
+            x: startMidX - initialSize.width / 2,
+            y: startBottomY
         )
 
         let newPanel = DesktopHUDPanel(
@@ -69,7 +88,7 @@ final class DesktopFloatingHUDController {
             backing: .buffered,
             defer: false
         )
-        newPanel.level = .floating
+        newPanel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         newPanel.isOpaque = false
         newPanel.backgroundColor = .clear
@@ -77,6 +96,8 @@ final class DesktopFloatingHUDController {
         newPanel.isMovableByWindowBackground = true
         newPanel.hidesOnDeactivate = false
         newPanel.sharingType = .none
+        newPanel.delegate = self
+        host.frame = NSRect(origin: .zero, size: initialSize)
         newPanel.contentView = host
 
         self.panel = newPanel
@@ -84,25 +105,50 @@ final class DesktopFloatingHUDController {
         newPanel.orderFrontRegardless()
     }
 
+    func orderFrontIfVisible() {
+        panel?.orderFrontRegardless()
+    }
+
+    func updateContentSize(_ size: CGSize, displayID: CGDirectDisplayID?) {
+        guard let panel, size.width > 1, size.height > 1 else { return }
+        if let displayID { lastDisplayID = displayID }
+        let screen = resolveScreen(for: lastDisplayID)
+        let targetW = min(max(280, screen.visibleFrame.width - 24), max(280, ceil(size.width) + 20))
+        let targetH = min(max(64, screen.visibleFrame.height - 24), max(64, ceil(size.height) + 12))
+
+        let anchorY = anchoredBottomY ?? (screen.visibleFrame.minY + 28)
+        let anchorX = anchoredMidX ?? screen.visibleFrame.midX
+
+        let minY = screen.visibleFrame.minY + 12
+        let maxY = max(minY, screen.visibleFrame.maxY - targetH - 12)
+        let newY = min(max(anchorY, minY), maxY)
+
+        let minX = screen.visibleFrame.minX + 12
+        let maxX = max(minX, screen.visibleFrame.maxX - targetW - 12)
+        let newX = min(max(anchorX - targetW / 2, minX), maxX)
+
+        let targetFrame = NSRect(x: newX, y: newY, width: targetW, height: targetH)
+        let current = panel.frame
+        if abs(current.width - targetFrame.width) > 0.5
+            || abs(current.height - targetFrame.height) > 0.5
+            || abs(current.minX - targetFrame.minX) > 0.5
+            || abs(current.minY - targetFrame.minY) > 0.5 {
+            isProgrammaticResize = true
+            panel.setFrame(targetFrame, display: true, animate: false)
+            hostingView?.frame = NSRect(origin: .zero, size: targetFrame.size)
+            isProgrammaticResize = false
+        }
+    }
+
     func recenterIfNeeded(displayID: CGDirectDisplayID?) {
-        guard let panel, let hostingView else { return }
+        guard let hostingView else { return }
         if let displayID { lastDisplayID = displayID }
         hostingView.layoutSubtreeIfNeeded()
-        let fitting = hostingView.fittingSize
-        let newSize = NSSize(width: max(280, ceil(fitting.width)), height: max(84, ceil(fitting.height)))
-        let current = panel.frame
-        let screen = resolveScreen(for: lastDisplayID)
-        let newMidX = current.midX
-        var newX = newMidX - newSize.width / 2
-        let minX = screen.visibleFrame.minX + 12
-        let maxX = screen.visibleFrame.maxX - newSize.width - 12
-        if maxX >= minX {
-            newX = min(max(newX, minX), maxX)
-        }
-        let targetFrame = NSRect(x: newX, y: current.minY, width: newSize.width, height: newSize.height)
-        if abs(current.width - targetFrame.width) > 1 || abs(current.height - targetFrame.height) > 1 || abs(current.minX - targetFrame.minX) > 1 {
-            panel.setFrame(targetFrame, display: true, animate: true)
-        }
+        updateContentSize(hostingView.fittingSize, displayID: lastDisplayID)
+    }
+
+    func focusIfVisible() {
+        panel?.makeKeyAndOrderFront(nil)
     }
 
     func hide(restoreMainWindow: Bool) {
@@ -128,16 +174,32 @@ final class DesktopFloatingHUDController {
     }
 }
 
+private enum ActiveHUDPanel: Equatable {
+    case mic
+    case cam
+    case pointer
+}
+
 struct DesktopFloatingHUDView: View {
     @Bindable var vm: StudioViewModel
     @State private var pulse = false
-    @State private var showMicPopover = false
-    @State private var showCamPopover = false
-    @State private var showPointerPopover = false
+    @State private var activePanel: ActiveHUDPanel? = nil
     @State private var hexDraft = "#FF6543"
+
+    private func scheduleRecenter() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(25))
+            vm.recenterDesktopFloatingHUD()
+        }
+    }
 
     var body: some View {
         VStack(spacing: 8) {
+            if let panel = activePanel {
+                activePanelView(panel)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
             if let feedback = vm.desktopHudFeedback {
                 Label(feedback, systemImage: "checkmark.circle.fill")
                     .font(.system(size: 11.5, weight: .semibold))
@@ -174,33 +236,419 @@ struct DesktopFloatingHUDView: View {
                 .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
                 .fixedSize()
         }
+        .fixedSize()
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear {
+                        vm.updateDesktopFloatingHUDSize(geo.size)
+                    }
+                    .onChange(of: geo.size) { _, newSize in
+                        vm.updateDesktopFloatingHUDSize(newSize)
+                    }
+            }
+        )
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .environment(\.colorScheme, .dark)
-        .animation(.easeOut(duration: 0.18), value: vm.desktopHudFeedback)
+        .animation(.easeOut(duration: 0.16), value: vm.desktopHudFeedback)
+        .animation(.easeOut(duration: 0.16), value: activePanel)
+        .animation(.spring(response: 0.24, dampingFraction: 0.86), value: vm.isCountdownActive)
         .animation(.spring(response: 0.24, dampingFraction: 0.86), value: vm.isRecordingFlow)
         .animation(.spring(response: 0.24, dampingFraction: 0.86), value: vm.toolbarActionMode)
-        .onChange(of: vm.toolbarActionMode) { _, _ in
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(30))
-                vm.recenterDesktopFloatingHUD()
+        .onChange(of: vm.toolbarActionMode) { _, mode in
+            if mode == .capture {
+                activePanel = nil
+            }
+            scheduleRecenter()
+        }
+        .onChange(of: vm.isCountdownActive) { _, active in
+            if active {
+                activePanel = nil
+            }
+            scheduleRecenter()
+        }
+        .onChange(of: vm.isRecordingFlow) { _, recording in
+            if recording && activePanel != .pointer {
+                activePanel = nil
+            }
+            scheduleRecenter()
+        }
+        .onChange(of: activePanel) { _, _ in
+            scheduleRecenter()
+        }
+        .onChange(of: vm.isWebcamEnabled) { _, _ in
+            scheduleRecenter()
+        }
+        .onChange(of: vm.isMicEnabled) { _, _ in
+            scheduleRecenter()
+        }
+        .onChange(of: vm.pointerConfig.style) { _, _ in
+            scheduleRecenter()
+        }
+    }
+
+    @ViewBuilder
+    private func activePanelView(_ panel: ActiveHUDPanel) -> some View {
+        switch panel {
+        case .mic:
+            micPanelCard
+        case .cam:
+            camPanelCard
+        case .pointer:
+            pointerPanelCard
+        }
+    }
+
+    private func hudFloatingCard<Content: View>(width: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .background(
+                Button("") {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        activePanel = nil
+                    }
+                    scheduleRecenter()
+                }
+                .keyboardShortcut(.escape, modifiers: [])
+                .opacity(0)
+                .frame(width: 0, height: 0)
+            )
+            .padding(12)
+            .frame(width: width, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.black.opacity(0.76))
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.85)
+            )
+            .shadow(color: .black.opacity(0.42), radius: 20, y: 8)
+            .fixedSize()
+    }
+
+    private func panelCloseButton() -> some View {
+        HUDCardCloseButton {
+            withAnimation(.easeOut(duration: 0.14)) {
+                activePanel = nil
+            }
+            scheduleRecenter()
+        }
+    }
+
+    private func webcamPreviewBox(width: CGFloat, height: CGFloat) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.white.opacity(0.08))
+
+            if let camImage = vm.liveWebcamImage {
+                Color.clear
+                    .frame(width: width, height: height)
+                    .overlay {
+                        Image(decorative: camImage, scale: 1.0)
+                            .resizable()
+                            .scaledToFill()
+                            .scaleEffect(x: vm.webcamConfig.mirrorHorizontally ? -1 : 1, y: 1)
+                    }
+                    .clipped()
+            } else if let warn = vm.cameraWarning {
+                VStack(spacing: 5) {
+                    Image(systemName: "video.slash")
+                        .font(.system(size: 16, weight: .light))
+                        .foregroundStyle(.red)
+                    Text(warn)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                }
+                .padding(8)
+            } else {
+                VStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Iniciando câmera…")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.72))
+                }
             }
         }
-        .onChange(of: vm.isRecordingFlow) { _, _ in
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(30))
-                vm.recenterDesktopFloatingHUD()
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+        )
+    }
+
+    private var micPanelCard: some View {
+        hudFloatingCard(width: 248) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("Microfone")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Toggle(
+                        "",
+                        isOn: Binding(
+                            get: { vm.isMicEnabled },
+                            set: { vm.setMicEnabled($0) }
+                        )
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    panelCloseButton()
+                }
+
+                if vm.isMicEnabled {
+                    HStack(spacing: 6) {
+                        Picker(
+                            "Dispositivo",
+                            selection: Binding(
+                                get: { vm.selectedMicId },
+                                set: { vm.selectMic(id: $0) }
+                            )
+                        ) {
+                            Text("Microfone padrão").tag("default")
+                            ForEach(vm.audioInputDevices) { device in
+                                Text(device.name).tag(device.id)
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+
+                        Button {
+                            vm.refreshAudioInputDevices()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .frame(width: 24, height: 24)
+                                .background(Circle().fill(Color.white.opacity(0.10)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Atualizar microfones")
+                    }
+                }
+            }
+        }
+    }
+
+    private var camPanelCard: some View {
+        hudFloatingCard(width: 256) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("Webcam")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Toggle(
+                        "",
+                        isOn: Binding(
+                            get: { vm.isWebcamEnabled },
+                            set: { vm.setWebcamEnabled($0) }
+                        )
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    panelCloseButton()
+                }
+
+                if vm.isWebcamEnabled {
+                    webcamPreviewBox(width: 232, height: 132)
+
+                    HStack(spacing: 6) {
+                        Picker(
+                            "Dispositivo",
+                            selection: Binding(
+                                get: { vm.selectedCameraId },
+                                set: { vm.selectCamera(id: $0) }
+                            )
+                        ) {
+                            Text("Câmera padrão").tag("default")
+                            ForEach(vm.cameraInputDevices) { device in
+                                Text(device.name).tag(device.id)
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+
+                        Button {
+                            vm.refreshCameraInputDevices()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .frame(width: 24, height: 24)
+                                .background(Circle().fill(Color.white.opacity(0.10)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Atualizar câmeras")
+                    }
+
+                    Toggle(
+                        "Enquadramento automático",
+                        isOn: Binding(
+                            get: { vm.isWebcamAutoFramingEnabled },
+                            set: { vm.setWebcamAutoFramingEnabled($0) }
+                        )
+                    )
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .help("Centraliza seu rosto automaticamente mantendo espaço confortável para cabeça e ombros.")
+                }
+            }
+        }
+    }
+
+    private var pointerPanelCard: some View {
+        hudFloatingCard(width: 300) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Apontador")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    panelCloseButton()
+                }
+
+                HStack(spacing: 3) {
+                    ForEach(PointerStyle.allCases) { style in
+                        let selected = vm.pointerConfig.style == style
+                        Button {
+                            vm.pointerConfig.style = style
+                        } label: {
+                            Text(style.shortLabel)
+                                .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                                .foregroundStyle(.white.opacity(selected ? 1.0 : 0.72))
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 26)
+                                .background {
+                                    if selected {
+                                        Capsule(style: .continuous)
+                                            .fill(Color.uishotBrand)
+                                    }
+                                }
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(3)
+                .background(Capsule(style: .continuous).fill(Color.white.opacity(0.10)))
+
+                if vm.pointerConfig.style == .agent || vm.pointerConfig.style == .circle {
+                    HStack(spacing: 7) {
+                        ForEach(vm.pagePrimaryColors, id: \.self) { swatch in
+                            Button {
+                                vm.pointerConfig.hexColor = swatch
+                                hexDraft = swatch
+                            } label: {
+                                Circle()
+                                    .fill(PointerColorUtils.swiftUIColor(from: swatch))
+                                    .frame(width: 20, height: 20)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(
+                                                vm.pointerConfig.hexColor == swatch ? Color.white : Color.white.opacity(0.22),
+                                                lineWidth: vm.pointerConfig.hexColor == swatch ? 2 : 0.75
+                                            )
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help(swatch)
+                        }
+                        Spacer(minLength: 0)
+                    }
+
+                    TextField("#FF6543", text: $hexDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .font(.system(size: 11.5))
+                        .onChange(of: hexDraft) { _, val in
+                            if let norm = PointerColorUtils.normalizeHex(val) {
+                                vm.pointerConfig.hexColor = norm
+                            }
+                        }
+                }
+
+                if vm.pointerConfig.style == .agent {
+                    TextField("Etiqueta (ex: uishot)", text: $vm.pointerConfig.badgeText)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .font(.system(size: 11.5))
+                }
+
+                Toggle("Ocultar cursor do macOS", isOn: $vm.desktopHideSystemCursorInRecording)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.9))
             }
         }
     }
 
     @ViewBuilder
     private var mainBar: some View {
-        if vm.isRecordingFlow {
+        if let remaining = vm.captureCountdownRemaining {
+            countdownBarContent(remaining: remaining)
+        } else if vm.isRecordingFlow {
             recordingBarContent
         } else {
             idleQuickBarContent
+        }
+    }
+
+    private func countdownBarContent(remaining: Int) -> some View {
+        let total = max(1, vm.captureCountdownTotal)
+        let progress = min(1, max(0, CGFloat(remaining) / CGFloat(total)))
+        return HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .stroke(Color.white.opacity(0.18), lineWidth: 2.5)
+                    .frame(width: 28, height: 28)
+
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(
+                        Color.uishotBrand,
+                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                    )
+                    .frame(width: 28, height: 28)
+                    .rotationEffect(.degrees(-90))
+                    .animation(.easeOut(duration: 0.25), value: remaining)
+
+                Text("\(remaining)")
+                    .font(.system(size: 13, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.white)
+            }
+            .padding(.leading, 2)
+
+            Text(vm.captureCountdownIsRecording ? "Gravando em \(remaining)s" : "Capturando em \(remaining)s")
+                .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.white)
+
+            Button {
+                vm.cancelCaptureCountdown()
+            } label: {
+                Text("Cancelar")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .frame(height: 30)
+                    .background(Capsule(style: .continuous).fill(Color.red))
+                    .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75))
+            }
+            .buttonStyle(.plain)
+            .help("Cancelar contagem regressiva")
         }
     }
 
@@ -357,14 +805,32 @@ struct DesktopFloatingHUDView: View {
             .background(Capsule(style: .continuous).fill(Color.white.opacity(0.10)))
 
             if vm.toolbarActionMode == .capture {
-                // Escala 1x / 2x
+                // Escala 1x / 2x / 3x
                 HStack(spacing: 2) {
                     scaleButton(1)
                     scaleButton(2)
+                    scaleButton(3)
                 }
                 .padding(2)
                 .frame(height: 30)
                 .background(Capsule(style: .continuous).fill(Color.white.opacity(0.10)))
+
+                timerMenuButton
+
+                Button {
+                    vm.toggleRegionSelectionMode()
+                } label: {
+                    Image(systemName: "rectangle.dashed")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(vm.isRegionSelectionMode ? .white : .white.opacity(0.75))
+                        .frame(width: 30, height: 30)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(vm.isRegionSelectionMode ? Color.uishotBrand : Color.white.opacity(0.10))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(vm.isRegionSelectionMode ? "Sair da seleção de área (Esc)" : "Capturar área selecionada")
 
                 Button {
                     vm.desktopShowSystemCursorInShot.toggle()
@@ -401,7 +867,7 @@ struct DesktopFloatingHUDView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(vm.isBusy)
-                .help("Capturar tela inteira e salvar na sessão")
+                .help(vm.isRegionSelectionMode ? "Capturar área selecionada" : "Capturar tela inteira e salvar na sessão")
             } else {
                 Menu {
                     ForEach(RecordingQuality.allCases) { quality in
@@ -437,6 +903,7 @@ struct DesktopFloatingHUDView: View {
                 micPopoverButton
                 camPopoverButton
                 pointerPopoverButton
+                timerMenuButton
 
                 Button {
                     vm.startFlowRecording()
@@ -453,6 +920,45 @@ struct DesktopFloatingHUDView: View {
                 .help("Iniciar gravação da tela inteira")
             }
         }
+    }
+
+    private var timerMenuButton: some View {
+        Menu {
+            ForEach(CaptureTimerDelay.allCases) { delay in
+                Button {
+                    vm.setCaptureTimerDelay(delay)
+                } label: {
+                    if vm.captureTimerDelay == delay {
+                        Label(delay.menuLabel, systemImage: "checkmark")
+                    } else {
+                        Text(delay.menuLabel)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "timer")
+                    .font(.system(size: 11.5, weight: .medium))
+                if vm.captureTimerDelay != .off {
+                    Text(vm.captureTimerDelay.shortLabel)
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                }
+            }
+            .foregroundStyle(vm.captureTimerDelay == .off ? .white.opacity(0.75) : .white)
+            .padding(.horizontal, vm.captureTimerDelay == .off ? 8 : 9)
+            .frame(height: 30)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(vm.captureTimerDelay == .off ? Color.white.opacity(0.10) : Color.uishotBrand)
+            )
+        }
+        .tint(.white)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(vm.captureTimerDelay == .off
+              ? "Temporizador desligado"
+              : "Temporizador: \(vm.captureTimerDelay.menuLabel)")
     }
 
     private var hudDivider: some View {
@@ -503,217 +1009,104 @@ struct DesktopFloatingHUDView: View {
     }
 
     private var micPopoverButton: some View {
-        Button {
+        let isOpen = activePanel == .mic
+        return Button {
             vm.refreshAudioInputDevices()
-            showMicPopover.toggle()
+            activePanel = isOpen ? nil : .mic
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: vm.isMicEnabled ? "mic.fill" : "mic.slash")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(vm.isMicEnabled ? Color.uishotBrand : .white.opacity(0.65))
-                Image(systemName: "chevron.down")
+                    .foregroundStyle(isOpen ? .white : (vm.isMicEnabled ? Color.uishotBrand : .white.opacity(0.65)))
+                Image(systemName: "chevron.up")
                     .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(isOpen ? .white.opacity(0.85) : .white.opacity(0.55))
+                    .rotationEffect(.degrees(isOpen ? 180 : 0))
             }
             .padding(.horizontal, 9)
             .frame(height: 30)
-            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.10)))
+            .background(
+                Capsule(style: .continuous)
+                    .fill(isOpen ? Color.uishotBrand : Color.white.opacity(0.10))
+            )
         }
         .buttonStyle(.plain)
         .help("Configurar microfone")
-        .popover(isPresented: $showMicPopover, arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Microfone")
-                        .font(.system(size: 12, weight: .semibold))
-                    Spacer()
-                    Toggle(
-                        "",
-                        isOn: Binding(
-                            get: { vm.isMicEnabled },
-                            set: { vm.setMicEnabled($0) }
-                        )
-                    )
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                }
-
-                if vm.isMicEnabled {
-                    Picker(
-                        "Dispositivo",
-                        selection: Binding(
-                            get: { vm.selectedMicId },
-                            set: { vm.selectMic(id: $0) }
-                        )
-                    ) {
-                        Text("Microfone padrão").tag("default")
-                        ForEach(vm.audioInputDevices) { device in
-                            Text(device.name).tag(device.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .controlSize(.small)
-
-                    Button("Atualizar lista") {
-                        vm.refreshAudioInputDevices()
-                    }
-                    .font(.system(size: 11))
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Color.uishotAccent)
-                }
-            }
-            .padding(12)
-            .frame(width: 230)
-        }
     }
 
     private var camPopoverButton: some View {
-        Button {
+        let isOpen = activePanel == .cam
+        return Button {
             vm.refreshCameraInputDevices()
-            showCamPopover.toggle()
+            activePanel = isOpen ? nil : .cam
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: vm.isWebcamEnabled ? "video.fill" : "video.slash")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(vm.isWebcamEnabled ? Color.uishotBrand : .white.opacity(0.65))
-                Image(systemName: "chevron.down")
+                    .foregroundStyle(isOpen ? .white : (vm.isWebcamEnabled ? Color.uishotBrand : .white.opacity(0.65)))
+                Image(systemName: "chevron.up")
                     .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(isOpen ? .white.opacity(0.85) : .white.opacity(0.55))
+                    .rotationEffect(.degrees(isOpen ? 180 : 0))
             }
             .padding(.horizontal, 9)
             .frame(height: 30)
-            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.10)))
+            .background(
+                Capsule(style: .continuous)
+                    .fill(isOpen ? Color.uishotBrand : Color.white.opacity(0.10))
+            )
         }
         .buttonStyle(.plain)
-        .help("Configurar webcam")
-        .popover(isPresented: $showCamPopover, arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Webcam")
-                        .font(.system(size: 12, weight: .semibold))
-                    Spacer()
-                    Toggle(
-                        "",
-                        isOn: Binding(
-                            get: { vm.isWebcamEnabled },
-                            set: { vm.setWebcamEnabled($0) }
-                        )
-                    )
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                }
-
-                if vm.isWebcamEnabled {
-                    Picker(
-                        "Dispositivo",
-                        selection: Binding(
-                            get: { vm.selectedCameraId },
-                            set: { vm.selectCamera(id: $0) }
-                        )
-                    ) {
-                        Text("Câmera padrão").tag("default")
-                        ForEach(vm.cameraInputDevices) { device in
-                            Text(device.name).tag(device.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .controlSize(.small)
-
-                    Button("Atualizar lista") {
-                        vm.refreshCameraInputDevices()
-                    }
-                    .font(.system(size: 11))
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Color.uishotAccent)
-                }
-            }
-            .padding(12)
-            .frame(width: 230)
-        }
+        .help("Configurar webcam e ver preview")
     }
 
     private var pointerPopoverButton: some View {
-        Button {
+        let isOpen = activePanel == .pointer
+        return Button {
             hexDraft = vm.pointerConfig.hexColor
-            showPointerPopover.toggle()
+            activePanel = isOpen ? nil : .pointer
         } label: {
             HStack(spacing: 5) {
                 Circle()
                     .fill(PointerColorUtils.swiftUIColor(from: vm.pointerConfig.hexColor))
                     .frame(width: 9, height: 9)
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.75))
                 Image(systemName: vm.pointerConfig.style.iconName)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(isOpen ? .white : .white.opacity(0.9))
             }
             .padding(.horizontal, 9)
             .frame(height: 30)
-            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.10)))
+            .background(
+                Capsule(style: .continuous)
+                    .fill(isOpen ? Color.uishotBrand : Color.white.opacity(0.10))
+            )
         }
         .buttonStyle(.plain)
         .help("Estilo e cor do ponteiro")
-        .popover(isPresented: $showPointerPopover, arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Apontador")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
+    }
+}
 
-                Picker("", selection: $vm.pointerConfig.style) {
-                    ForEach(PointerStyle.allCases) { style in
-                        Text(style.shortLabel).tag(style)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
+private struct HUDCardCloseButton: View {
+    let action: () -> Void
+    @State private var isHovered = false
 
-                if vm.pointerConfig.style == .agent || vm.pointerConfig.style == .circle {
-                    HStack(spacing: 6) {
-                        ForEach(vm.pagePrimaryColors, id: \.self) { swatch in
-                            Button {
-                                vm.pointerConfig.hexColor = swatch
-                                hexDraft = swatch
-                            } label: {
-                                Circle()
-                                    .fill(PointerColorUtils.swiftUIColor(from: swatch))
-                                    .frame(width: 18, height: 18)
-                                    .overlay(
-                                        Circle()
-                                            .strokeBorder(
-                                                vm.pointerConfig.hexColor == swatch ? Color.white : Color.clear,
-                                                lineWidth: 2
-                                            )
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .help(swatch)
-                        }
-                    }
-
-                    TextField("#FF6543", text: $hexDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .controlSize(.small)
-                        .font(.system(size: 11.5))
-                        .onChange(of: hexDraft) { _, val in
-                            if let norm = PointerColorUtils.normalizeHex(val) {
-                                vm.pointerConfig.hexColor = norm
-                            }
-                        }
-                }
-
-                if vm.pointerConfig.style == .agent {
-                    TextField("Etiqueta (ex: uishot)", text: $vm.pointerConfig.badgeText)
-                        .textFieldStyle(.roundedBorder)
-                        .controlSize(.small)
-                }
-
-                Toggle("Ocultar cursor do macOS", isOn: $vm.desktopHideSystemCursorInRecording)
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .font(.system(size: 11))
-            }
-            .padding(12)
-            .frame(width: 248)
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white.opacity(isHovered ? 1.0 : 0.78))
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(Color.white.opacity(isHovered ? 0.24 : 0.12)))
+                .contentShape(Circle())
         }
+        .buttonStyle(.plain)
+        .highPriorityGesture(
+            TapGesture().onEnded {
+                action()
+            }
+        )
+        .onHover { isHovered = $0 }
+        .help("Fechar (Esc)")
     }
 }
