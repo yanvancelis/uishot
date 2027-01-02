@@ -30,9 +30,24 @@ let package = Package(
                 .linkedLibrary("z"),
             ]
         ),
+        .target(
+            name: "QuickAccessKit",
+            path: "Sources/QuickAccessKit",
+            swiftSettings: [
+                .unsafeFlags(["-swift-version", "5"])
+            ]
+        ),
+        .testTarget(
+            name: "QuickAccessKitTests",
+            dependencies: ["QuickAccessKit"],
+            path: "Tests/QuickAccessKitTests",
+            swiftSettings: [
+                .unsafeFlags(["-swift-version", "5"])
+            ]
+        ),
         .executableTarget(
             name: "UishotApp",
-            dependencies: ["UishotFFI"],
+            dependencies: ["UishotFFI", "QuickAccessKit"],
             path: "Sources/UishotApp",
             swiftSettings: [
                 .unsafeFlags(["-swift-version", "5"])

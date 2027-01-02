@@ -1,8 +1,10 @@
+import QuickAccessKit
 import UishotFFI
 import SwiftUI
 
 struct AdvancedOptionsSheet: View {
     @Bindable var vm: StudioViewModel
+    @Bindable private var quickAccess = QuickAccessModel.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -56,6 +58,30 @@ struct AdvancedOptionsSheet: View {
                                 .frame(width: 24, alignment: .trailing)
                         }
                     }
+                }
+
+                Section {
+                    Toggle("Mostrar miniatura flutuante após capturar", isOn: $quickAccess.settings.isEnabled)
+
+                    Picker("Canto da tela", selection: $quickAccess.settings.corner) {
+                        ForEach(QuickAccessCorner.allCases) { corner in
+                            Text(corner.label).tag(corner)
+                        }
+                    }
+                    .disabled(!quickAccess.settings.isEnabled)
+
+                    Picker("Fechar automaticamente", selection: $quickAccess.settings.timeout) {
+                        ForEach(Self.quickAccessTimeoutOptions, id: \.self) { seconds in
+                            Text(seconds == 0 ? "Nunca" : "Após \(Int(seconds)) s").tag(seconds)
+                        }
+                    }
+                    .disabled(!quickAccess.settings.isEnabled)
+                } header: {
+                    Text("Miniatura pós-captura")
+                } footer: {
+                    Text("Aparece sobre as outras janelas quando você tira um print de tela pela barra flutuante de captura. Arraste para o Figma, Slack, Notion, Mail ou Finder. A contagem pausa com o mouse em cima.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
                 }
 
                 Section("Automação & Sessão") {
@@ -253,9 +279,11 @@ struct AdvancedOptionsSheet: View {
             .formStyle(.grouped)
         }
         .padding(20)
-        .frame(width: 480, height: 610)
+        .frame(width: 480, height: 730)
         .tint(.uishotBrand)
     }
+
+    private static let quickAccessTimeoutOptions: [Double] = [3, 6, 10, 15, 30, 0]
 
     private func browserDisplayName(_ browser: FfiBrowserInfo) -> String {
         if let ver = browser.version, !ver.isEmpty {
