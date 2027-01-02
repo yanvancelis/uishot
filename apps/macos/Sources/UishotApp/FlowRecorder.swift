@@ -72,6 +72,43 @@ struct PointerConfig: Equatable, Codable, Sendable {
     var badgeText: String = "uishot"
     var size: PointerSize = .medium
     var showClickRipple: Bool = true
+    var cursorSmoothing: CursorSmoothingStrength = .medium
+
+    enum CodingKeys: String, CodingKey {
+        case style
+        case hexColor
+        case badgeText
+        case size
+        case showClickRipple
+        case cursorSmoothing
+    }
+
+    init(
+        style: PointerStyle = .agent,
+        hexColor: String = "#FF6543",
+        badgeText: String = "uishot",
+        size: PointerSize = .medium,
+        showClickRipple: Bool = true,
+        cursorSmoothing: CursorSmoothingStrength = .medium
+    ) {
+        self.style = style
+        self.hexColor = hexColor
+        self.badgeText = badgeText
+        self.size = size
+        self.showClickRipple = showClickRipple
+        self.cursorSmoothing = cursorSmoothing
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.style = (try? c.decode(PointerStyle.self, forKey: .style)) ?? .agent
+        self.hexColor = (try? c.decode(String.self, forKey: .hexColor)) ?? "#FF6543"
+        self.badgeText = (try? c.decode(String.self, forKey: .badgeText)) ?? "uishot"
+        self.size = (try? c.decode(PointerSize.self, forKey: .size)) ?? .medium
+        self.showClickRipple = (try? c.decode(Bool.self, forKey: .showClickRipple)) ?? true
+        // Projetos antigos sem o campo mantêm interpolação linear exata.
+        self.cursorSmoothing = (try? c.decodeIfPresent(CursorSmoothingStrength.self, forKey: .cursorSmoothing)) ?? .off
+    }
 }
 
 enum PointerColorUtils {
@@ -337,12 +374,17 @@ struct RecordedFlowSession: Sendable {
     let presetId: String
     let pageColors: [String]
     var audioURL: URL?
+    var systemAudioURL: URL?
     var transcript: [TranscriptSegment]
     let pageFrames: [RecordedPageFrame]
     let cameraFrames: [RecordedCameraFrame]
     let cursorSamples: [RecordedCursorSample]
     let clickEvents: [RecordedClickEvent]
     var steps: [RecordedFlowStep]
+
+    var hasAnyAudio: Bool {
+        audioURL != nil || systemAudioURL != nil
+    }
 
     init(
         id: UUID = UUID(),
@@ -356,6 +398,7 @@ struct RecordedFlowSession: Sendable {
         presetId: String,
         pageColors: [String],
         audioURL: URL?,
+        systemAudioURL: URL? = nil,
         transcript: [TranscriptSegment],
         pageFrames: [RecordedPageFrame],
         cameraFrames: [RecordedCameraFrame],
@@ -374,6 +417,7 @@ struct RecordedFlowSession: Sendable {
         self.presetId = presetId
         self.pageColors = pageColors
         self.audioURL = audioURL
+        self.systemAudioURL = systemAudioURL
         self.transcript = transcript
         self.pageFrames = pageFrames
         self.cameraFrames = cameraFrames
@@ -419,37 +463,31 @@ struct RecordedFlowSession: Sendable {
     }
 
     nonisolated func interpolatedCursor(at timestamp: TimeInterval) -> (point: CGPoint, isVisible: Bool, isPressed: Bool) {
-        guard !cursorSamples.isEmpty else {
-            return (CGPoint(x: cssSize.width * 0.5, y: cssSize.height * 0.5), false, false)
-        }
-        if timestamp <= cursorSamples[0].timestamp {
-            let s = cursorSamples[0]
-            return (s.cssPoint, s.isVisible, s.isPressed)
-        }
-        if let last = cursorSamples.last, timestamp >= last.timestamp {
-            return (last.cssPoint, last.isVisible, last.isPressed)
-        }
+        CursorSmoother.linearSample(
+            at: timestamp,
+            in: cursorSamples,
+            fallbackCenter: CGPoint(x: cssSize.width * 0.5, y: cssSize.height * 0.5)
+        )
+    }
 
-        var low = 0
-        var high = cursorSamples.count - 1
-        while low < high - 1 {
-            let mid = (low + high) / 2
-            if cursorSamples[mid].timestamp <= timestamp {
-                low = mid
-            } else {
-                high = mid
-            }
+    nonisolated func interpolatedCursor(
+        at timestamp: TimeInterval,
+        smoothing: CursorSmoothingStrength,
+        cachedTrack: SmoothedCursorTrack? = nil
+    ) -> (point: CGPoint, isVisible: Bool, isPressed: Bool) {
+        let fallback = CGPoint(x: cssSize.width * 0.5, y: cssSize.height * 0.5)
+        if smoothing == .off {
+            return CursorSmoother.linearSample(at: timestamp, in: cursorSamples, fallbackCenter: fallback)
         }
-        let a = cursorSamples[low]
-        let b = cursorSamples[high]
-        guard b.isVisible || a.isVisible else {
-            return (b.cssPoint, false, false)
+        if let cachedTrack, cachedTrack.strength == smoothing {
+            return cachedTrack.sample(at: timestamp, fallbackCenter: fallback)
         }
-        let span = max(0.0001, b.timestamp - a.timestamp)
-        let t = max(0, min(1, CGFloat((timestamp - a.timestamp) / span)))
-        let x = a.cssPoint.x + (b.cssPoint.x - a.cssPoint.x) * t
-        let y = a.cssPoint.y + (b.cssPoint.y - a.cssPoint.y) * t
-        return (CGPoint(x: x, y: y), b.isVisible || a.isVisible, a.isPressed || b.isPressed)
+        return CursorSmoother.sample(
+            at: timestamp,
+            samples: cursorSamples,
+            strength: smoothing,
+            fallbackCenter: fallback
+        )
     }
 
     nonisolated func activeClickRipples(at timestamp: TimeInterval, duration rippleDuration: TimeInterval = 0.45) -> [(point: CGPoint, progress: CGFloat)] {
@@ -1019,20 +1057,37 @@ struct TimelineSegment: Identifiable, Equatable, Sendable {
 enum SegmentFrameRenderer {
     nonisolated static func visibleNormalizedRect(
         for segment: TimelineSegment?,
+        autoZoomSegments: [AutoZoomSegment] = [],
+        at timestamp: TimeInterval = 0,
         ignoreCropAndZoom: Bool = false
     ) -> CGRect {
-        guard !ignoreCropAndZoom, let segment else {
+        guard !ignoreCropAndZoom else {
             return CGRect(x: 0, y: 0, width: 1, height: 1)
         }
-        let base = segment.crop.cgRect
-        let z = max(1.0, min(3.0, segment.zoomScale))
-        guard z > 1.01 else {
+        let base = segment?.crop.cgRect ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        let manualZoom = segment.map { max(1.0, min(3.0, $0.zoomScale)) } ?? 1.0
+
+        let effectiveZoom: Double
+        let focusX: Double
+        let focusY: Double
+        if manualZoom > 1.01, let segment {
+            // Zoom manual do trecho sempre tem prioridade sobre sugestões automáticas.
+            effectiveZoom = manualZoom
+            focusX = segment.zoomFocusX
+            focusY = segment.zoomFocusY
+        } else if let auto = AutoZoomEvaluator.evaluate(at: timestamp, segments: autoZoomSegments),
+                  auto.zoomScale > 1.01 {
+            effectiveZoom = auto.zoomScale
+            focusX = auto.focusX
+            focusY = auto.focusY
+        } else {
             return base
         }
-        let visW = max(0.08, base.width / z)
-        let visH = max(0.08, base.height / z)
-        let fx = max(0.0, min(1.0, segment.zoomFocusX))
-        let fy = max(0.0, min(1.0, segment.zoomFocusY))
+
+        let visW = max(0.08, base.width / effectiveZoom)
+        let visH = max(0.08, base.height / effectiveZoom)
+        let fx = max(0.0, min(1.0, focusX))
+        let fy = max(0.0, min(1.0, focusY))
         let desiredMinX = fx - visW / 2
         let desiredMinY = fy - visH / 2
         let clampedX = max(base.minX, min(base.maxX - visW, desiredMinX))
@@ -1049,9 +1104,16 @@ enum SegmentFrameRenderer {
         timestamp: TimeInterval,
         pointerConfig: PointerConfig,
         segment: TimelineSegment?,
+        autoZoomSegments: [AutoZoomSegment] = [],
+        smoothedCursorTrack: SmoothedCursorTrack? = nil,
         ignoreCropAndZoom: Bool = false
     ) -> CGRect {
-        let visNorm = visibleNormalizedRect(for: segment, ignoreCropAndZoom: ignoreCropAndZoom)
+        let visNorm = visibleNormalizedRect(
+            for: segment,
+            autoZoomSegments: autoZoomSegments,
+            at: timestamp,
+            ignoreCropAndZoom: ignoreCropAndZoom
+        )
         let isFull = visNorm.minX <= 0.002 && visNorm.minY <= 0.002 && visNorm.width >= 0.996 && visNorm.height >= 0.996
 
         let renderRect: CGRect
@@ -1094,7 +1156,11 @@ enum SegmentFrameRenderer {
         ctx.clip()
         ctx.draw(imageToDraw, in: renderRect)
 
-        let cursor = session.interpolatedCursor(at: timestamp)
+        let cursor = session.interpolatedCursor(
+            at: timestamp,
+            smoothing: pointerConfig.cursorSmoothing,
+            cachedTrack: smoothedCursorTrack
+        )
         let ripples = session.activeClickRipples(at: timestamp)
         if isFull {
             PointerOverlayRenderer.draw(
@@ -1335,6 +1401,7 @@ enum FlowExporter {
         subtitles: [TranscriptSegment],
         includeSubtitles: Bool,
         segment: TimelineSegment? = nil,
+        autoZoomSegments: [AutoZoomSegment] = [],
         outputURL: URL,
         thumbURL: URL?
     ) throws -> (bytesLen: UInt64, pixelWidth: Int, pixelHeight: Int) {
@@ -1367,7 +1434,8 @@ enum FlowExporter {
             session: session,
             timestamp: timestamp,
             pointerConfig: pointerConfig,
-            segment: segment
+            segment: segment,
+            autoZoomSegments: autoZoomSegments
         )
 
         if webcamConfig.isVisible, let camFrame = session.cameraFrame(at: timestamp),
@@ -1433,6 +1501,7 @@ enum FlowExporter {
         trimRange: ClosedRange<TimeInterval>? = nil,
         keptSegments: [ClosedRange<TimeInterval>]? = nil,
         timelineSegments: [TimelineSegment] = [],
+        autoZoomSegments: [AutoZoomSegment] = [],
         playbackSpeed: Double = 1.0,
         destinationURL: URL,
         onProgress: @Sendable (Double) -> Void
@@ -1496,6 +1565,10 @@ enum FlowExporter {
         ctx.interpolationQuality = .medium
         let rect = CGRect(x: 0, y: 0, width: targetW, height: targetH)
 
+        let smoothedCursorTrack = CursorSmoother.buildTrack(
+            samples: session.cursorSamples,
+            strength: pointerConfig.cursorSmoothing
+        )
         var cachedFrameTimestamp: TimeInterval = -1
         var cachedPageImage: CGImage = firstImage
         var cachedCamTimestamp: TimeInterval = -1
@@ -1522,7 +1595,9 @@ enum FlowExporter {
                 session: session,
                 timestamp: t,
                 pointerConfig: pointerConfig,
-                segment: activeSeg
+                segment: activeSeg,
+                autoZoomSegments: autoZoomSegments,
+                smoothedCursorTrack: smoothedCursorTrack
             )
 
             if webcamConfig.isVisible, let camFrame = session.cameraFrame(at: t) {

@@ -8,8 +8,9 @@ use uishot_cdp::{
     probe_browser_version, DownloadProgress,
 };
 use uishot_core::{
-    assert_capture_url, default_presets, normalize_url, CaptureEvent, CaptureRequest,
-    CustomPresetInput, OutputFormat, PrintScale, PrintTheme, RouteCrawlEvent, RouteCrawlRequest,
+    assert_capture_url, default_presets, default_purpose_presets, find_purpose_preset,
+    normalize_url, CaptureEvent, CaptureRequest, CustomPresetInput, OutputFormat, PrintScale,
+    PrintTheme, RouteCrawlEvent, RouteCrawlRequest,
 };
 use uishot_imaging::create_zip_from_files;
 
@@ -53,24 +54,33 @@ enum Commands {
     Capture {
         /// URL alvo (http/https)
         url: String,
+        /// Preset por finalidade (ex: documentacao, revisao-pr, hero-landing, redes-sociais)
+        #[arg(long)]
+        purpose: Option<String>,
         /// Lista de presets separados por vírgula (ex: desktop-app,mobile-app)
-        #[arg(long, default_value = "desktop-app,mobile-app")]
-        presets: String,
+        #[arg(long)]
+        presets: Option<String>,
         /// Temas separados por vírgula (dark,light)
-        #[arg(long, default_value = "dark,light")]
-        themes: String,
+        #[arg(long)]
+        themes: Option<String>,
         /// DPI (1, 2 ou 3)
-        #[arg(long, default_value_t = 2)]
-        scale: u8,
+        #[arg(long)]
+        scale: Option<u8>,
         /// Formato de saída (png ou webp)
-        #[arg(long, default_value = "png")]
-        format: String,
+        #[arg(long)]
+        format: Option<String>,
         /// Otimizar PNG com oxipng (lossless)
         #[arg(long, default_value_t = false)]
         optimize: bool,
+        /// Desativa otimização PNG mesmo se o preset --purpose ativar
+        #[arg(long, default_value_t = false, conflicts_with = "optimize")]
+        no_optimize: bool,
         /// Captura a página inteira verticalmente (por padrão captura apenas o viewport visível)
         #[arg(long, default_value_t = false)]
         full_page: bool,
+        /// Captura apenas o viewport visível mesmo se o preset --purpose ativar página inteira
+        #[arg(long, default_value_t = false, conflicts_with = "full_page")]
+        no_full_page: bool,
         /// Resolução personalizada alvo no formato LxA (ex: 1920x1080) com escala automática
         #[arg(long)]
         custom: Option<String>,
@@ -174,16 +184,40 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         }
         Commands::Presets => {
+            println!("Presets de resolução (--presets):");
             for p in default_presets() {
                 let mobile = if p.mobile { " [mobile]" } else { "" };
                 println!(
-                    "{:<20} {:>4}×{:<4}  ({:<6})  {}{}",
+                    "  {:<20} {:>4}×{:<4}  ({:<6})  {}{}",
                     p.id,
                     p.width,
                     p.height,
                     p.group.label(),
                     p.label,
                     mobile
+                );
+            }
+            println!("\nPresets por finalidade (--purpose):");
+            for p in default_purpose_presets() {
+                let themes = p
+                    .themes
+                    .iter()
+                    .map(|t| t.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let devices = p.preset_ids.join(",");
+                let page_mode = if p.full_page { "full-page" } else { "viewport" };
+                let video = p.video_export_profile.as_deref().unwrap_or("-");
+                println!(
+                    "  {:<16} {:<22} {}×  {}  {}  {}  vídeo:{}  [{}]",
+                    p.id,
+                    p.name,
+                    p.scale.value(),
+                    p.format.extension().to_uppercase(),
+                    page_mode,
+                    themes,
+                    video,
+                    devices
                 );
             }
             Ok(())
@@ -244,12 +278,15 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         }
         Commands::Capture {
             url,
+            purpose,
             presets,
             themes,
             scale,
             format,
             optimize,
+            no_optimize,
             full_page,
+            no_full_page,
             custom,
             wait_ms,
             open_selector,
@@ -263,19 +300,87 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let allowlist = std::env::var("CAPTURE_URL_ALLOWLIST").ok();
             let parsed_url = assert_capture_url(&normalized, allowlist.as_deref())?;
 
-            let preset_ids: Vec<String> = presets
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .collect();
+            let purpose_preset = if let Some(raw_purpose) = purpose.as_deref() {
+                match find_purpose_preset(raw_purpose) {
+                    Some(p) => Some(p),
+                    None => {
+                        let valid_ids = default_purpose_presets()
+                            .into_iter()
+                            .map(|p| p.id)
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        return Err(format!(
+                            "Preset por finalidade desconhecido: {raw_purpose} (válidos: {valid_ids})"
+                        )
+                        .into());
+                    }
+                }
+            } else {
+                None
+            };
 
-            let parsed_themes: Vec<PrintTheme> =
-                themes.split(',').filter_map(PrintTheme::parse).collect();
+            let preset_ids: Vec<String> = if let Some(raw_presets) = presets.as_deref() {
+                raw_presets
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            } else if let Some(p) = &purpose_preset {
+                p.preset_ids.clone()
+            } else {
+                vec!["desktop-app".into(), "mobile-app".into()]
+            };
 
-            let parsed_scale = PrintScale::new(scale)?;
-            let parsed_format = OutputFormat::parse(&format)
-                .ok_or_else(|| format!("Formato inválido: {format} (use png ou webp)"))?;
+            let parsed_themes: Vec<PrintTheme> = if let Some(raw_themes) = themes.as_deref() {
+                raw_themes
+                    .split(',')
+                    .filter_map(PrintTheme::parse)
+                    .collect()
+            } else if let Some(p) = &purpose_preset {
+                p.themes.clone()
+            } else {
+                vec![PrintTheme::Dark, PrintTheme::Light]
+            };
+
+            let parsed_scale = if let Some(s) = scale {
+                PrintScale::new(s)?
+            } else if let Some(p) = &purpose_preset {
+                p.scale
+            } else {
+                PrintScale::X2
+            };
+
+            let parsed_format = if let Some(raw_fmt) = format.as_deref() {
+                OutputFormat::parse(raw_fmt)
+                    .ok_or_else(|| format!("Formato inválido: {raw_fmt} (use png ou webp)"))?
+            } else if let Some(p) = &purpose_preset {
+                p.format
+            } else {
+                OutputFormat::Png
+            };
+
+            let resolved_optimize = if optimize {
+                true
+            } else if no_optimize {
+                false
+            } else {
+                purpose_preset
+                    .as_ref()
+                    .map(|p| p.optimize_png)
+                    .unwrap_or(false)
+            } && parsed_format == OutputFormat::Png;
+
+            let resolved_full_page = if full_page {
+                true
+            } else if no_full_page {
+                false
+            } else {
+                purpose_preset
+                    .as_ref()
+                    .map(|p| p.full_page)
+                    .unwrap_or(false)
+            };
 
             let mut custom_presets = Vec::new();
             if let Some(raw_custom) = custom.as_deref() {
@@ -298,6 +403,17 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     target_height,
                     preserve_css_viewport: false,
                 });
+            } else if let Some(p) = &purpose_preset {
+                if let (Some(target_width), Some(target_height)) = (p.custom_width, p.custom_height)
+                {
+                    custom_presets.push(CustomPresetInput {
+                        id: "custom".into(),
+                        label: "Personalizado".into(),
+                        target_width,
+                        target_height,
+                        preserve_css_viewport: false,
+                    });
+                }
             }
 
             let req = CaptureRequest {
@@ -307,11 +423,11 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 themes: parsed_themes,
                 scale: parsed_scale,
                 wait_ms,
-                full_page,
+                full_page: resolved_full_page,
                 open_selector,
                 cookie_header: cookie,
                 format: parsed_format,
-                optimize_png: optimize,
+                optimize_png: resolved_optimize,
                 concurrency,
                 output_dir: out,
                 browser_path: browser,

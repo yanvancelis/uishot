@@ -395,6 +395,14 @@ struct AdvancedOptionsSheet: View {
 
             settingsRow("Tela e Janela:") {
                 VStack(alignment: .leading, spacing: 6) {
+                    Toggle(
+                        "Gravar áudio do sistema ao gravar desktop",
+                        isOn: Binding(
+                            get: { vm.isSystemAudioEnabled },
+                            set: { vm.setSystemAudioEnabled($0) }
+                        )
+                    )
+                    .toggleStyle(.checkbox)
                     Toggle("Ocultar cursor do sistema ao gravar desktop", isOn: $vm.desktopHideSystemCursorInRecording)
                         .toggleStyle(.checkbox)
                     Toggle("Incluir sombra nas capturas de janela", isOn: $vm.desktopIncludeWindowShadow)

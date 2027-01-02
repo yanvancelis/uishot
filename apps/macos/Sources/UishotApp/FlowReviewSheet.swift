@@ -365,12 +365,14 @@ struct FlowReviewSheet: View {
     @State private var exportError: String?
 
     @State private var includeAudioInExport: Bool = true
+    @State private var audioMixConfig = AudioMixConfig()
     @State private var includeSubtitlesInExport: Bool = true
     @State private var transcriptSegments: [TranscriptSegment] = []
     @State private var isTranscribing: Bool = false
     @State private var transcriptError: String?
     @State private var copyFeedbackText: String?
     @State private var audioPlayer: AVAudioPlayer?
+    @State private var systemAudioPlayer: AVAudioPlayer?
     @State private var isAudioOnlyPlaying: Bool = false
     @State private var audioOnlyTime: TimeInterval = 0
     @State private var audioOnlyTimerTask: Task<Void, Never>?
@@ -397,12 +399,17 @@ struct FlowReviewSheet: View {
     @State private var activeViewerTool: ViewerEditTool = .none
     @State private var timelineZoom: CGFloat = 1.0
     @State private var waveformPeaks: [Float] = []
+    @State private var systemWaveformPeaks: [Float] = []
     @State private var filmstripThumbs: [NSImage] = []
     @State private var webcamThumbs: [NSImage] = []
     @State private var cutFeedbackText: String?
     @State private var lastVisiblePointerStyle: PointerStyle = .agent
     @State private var timelineAssetsTask: Task<Void, Never>?
     @State private var cutInspectorCategory: CutInspectorCategory = .pointer
+    @State private var autoZoomSegments: [AutoZoomSegment] = []
+    @State private var autoZoomConfig = AutoZoomConfig()
+    @State private var selectedAutoZoomId: UUID? = nil
+    @State private var editingAutoZoomId: UUID? = nil
     @Namespace private var cutCategoryNamespace
 
     private enum PreviewSelection: Hashable {
@@ -423,6 +430,7 @@ struct FlowReviewSheet: View {
         let trimEnd: TimeInterval
         let segments: [TimelineSegment]
         let playbackSpeed: Double
+        let autoZoomSegments: [AutoZoomSegment]
     }
 
     private let playbackSpeedOptions: [Double] = [0.5, 1.0, 1.25, 1.5, 2.0]
@@ -602,7 +610,10 @@ struct FlowReviewSheet: View {
                 name: header.sessionNameDraft,
                 steps: stepsDraft,
                 transcript: transcriptSegments,
-                exportPreset: exportPreset
+                exportPreset: exportPreset,
+                autoZoomSegments: autoZoomSegments,
+                autoZoomConfig: autoZoomConfig,
+                audioMixConfig: audioMixConfig
             )
             syncHeaderMeta()
         }
@@ -681,7 +692,10 @@ struct FlowReviewSheet: View {
                 name: header.sessionNameDraft,
                 steps: stepsDraft,
                 transcript: transcriptSegments,
-                exportPreset: exportPreset
+                exportPreset: exportPreset,
+                autoZoomSegments: autoZoomSegments,
+                autoZoomConfig: autoZoomConfig,
+                audioMixConfig: audioMixConfig
             )
         }
         stopStepsPlayback()
@@ -745,10 +759,29 @@ struct FlowReviewSheet: View {
         activeViewerTool = .none
         timelineZoom = 1.0
         waveformPeaks = []
+        systemWaveformPeaks = []
         filmstripThumbs = []
         webcamThumbs = []
         cutFeedbackText = nil
         cutInspectorCategory = .pointer
+        audioMixConfig = vm.activeAudioMixConfig
+        includeAudioInExport = audioMixConfig.includeMic || audioMixConfig.includeSystemAudio
+        autoZoomConfig = vm.activeAutoZoomConfig
+        selectedAutoZoomId = nil
+        editingAutoZoomId = nil
+        if !vm.activeAutoZoomSegments.isEmpty {
+            autoZoomSegments = vm.activeAutoZoomSegments
+        } else if let session = vm.lastRecordedFlow, !session.clickEvents.isEmpty {
+            autoZoomSegments = AutoZoomGenerator.generate(
+                clicks: session.clickEvents,
+                cssSize: session.cssSize,
+                duration: max(0.3, session.duration),
+                config: autoZoomConfig,
+                acceptedByDefault: false
+            )
+        } else {
+            autoZoomSegments = []
+        }
         wireHeaderActions()
         syncHeaderMeta()
 
@@ -772,12 +805,17 @@ struct FlowReviewSheet: View {
                     if let audioURL = sessionSnapshot.audioURL {
                         peaks = await FlowAudioWaveform.extractPeaks(from: audioURL, barCount: 200)
                     }
-                    return (screenThumbs, camThumbs, peaks)
+                    var sysPeaks: [Float] = []
+                    if let sysURL = sessionSnapshot.systemAudioURL {
+                        sysPeaks = await FlowAudioWaveform.extractPeaks(from: sysURL, barCount: 200)
+                    }
+                    return (screenThumbs, camThumbs, peaks, sysPeaks)
                 }.value
                 guard !Task.isCancelled else { return }
                 self.filmstripThumbs = loaded.0.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
                 self.webcamThumbs = loaded.1.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
                 self.waveformPeaks = loaded.2
+                self.systemWaveformPeaks = loaded.3
             }
         }
 
@@ -817,7 +855,7 @@ struct FlowReviewSheet: View {
         stopStepsPlayback()
         stopAudioOnlyPlayback()
         isPlaying = false
-        audioPlayer?.pause()
+        pauseAllVideoAudio()
 
         switch newTab {
         case .edit:
@@ -992,7 +1030,7 @@ struct FlowReviewSheet: View {
                 switch newSelection {
                 case .savedExport:
                     isPlaying = false
-                    audioPlayer?.pause()
+                    pauseAllVideoAudio()
                 case .main:
                     playhead = activeTrimRange.lowerBound
                     isPlaying = true
@@ -1141,29 +1179,49 @@ struct FlowReviewSheet: View {
                     screenThumbs: filmstripThumbs,
                     webcamThumbs: webcamThumbs,
                     waveformPeaks: waveformPeaks,
+                    systemWaveformPeaks: systemWaveformPeaks,
                     hasWebcam: !session.cameraFrames.isEmpty,
                     hasAudio: session.audioURL != nil,
+                    hasSystemAudio: session.systemAudioURL != nil,
                     isPointerVisible: vm.pointerConfig.style != .hidden,
                     isWebcamVisible: vm.webcamConfig.isVisible,
-                    isAudioEnabled: includeAudioInExport,
+                    isAudioEnabled: audioMixConfig.includeMic,
+                    isSystemAudioEnabled: audioMixConfig.includeSystemAudio,
                     steps: stepsDraft,
+                    autoZoomSegments: autoZoomSegments,
+                    selectedAutoZoomId: selectedAutoZoomId,
                     onTogglePointer: togglePointerTrack,
                     onToggleWebcam: toggleWebcamTrack,
                     onToggleAudio: toggleAudioTrack,
+                    onToggleSystemAudio: toggleSystemAudioTrack,
                     onSelectSegment: { segId in
                         selectedSegmentId = segId
                     },
                     onToggleSegmentRemoved: { segId in
                         toggleSegmentRemoved(id: segId)
                     },
+                    onSelectAutoZoom: { zoomId in
+                        selectedAutoZoomId = zoomId
+                        if let z = autoZoomSegments.first(where: { $0.id == zoomId }) {
+                            playhead = (z.start + z.end) * 0.5
+                            seekAllVideoAudio(to: playhead)
+                        }
+                    },
+                    onToggleAcceptAutoZoom: { zoomId in
+                        toggleAutoZoomAccepted(id: zoomId)
+                    },
+                    onEditAutoZoom: { zoomId in
+                        beginEditingAutoZoom(id: zoomId)
+                    },
+                    onDeleteAutoZoom: { zoomId in
+                        removeAutoZoomSegment(id: zoomId)
+                    },
                     onScrubStart: {
                         isPlaying = false
-                        audioPlayer?.pause()
+                        pauseAllVideoAudio()
                     },
                     onScrubEnd: { finalTime in
-                        if let player = audioPlayer {
-                            player.currentTime = min(max(0, finalTime), player.duration)
-                        }
+                        seekAllVideoAudio(to: finalTime)
                     }
                 )
                 .padding(.horizontal, 20)
@@ -1261,7 +1319,7 @@ struct FlowReviewSheet: View {
                 Button {
                     let target = activeKeptSegments.first?.lowerBound ?? 0
                     playhead = target
-                    audioPlayer?.currentTime = min(max(0, target), audioPlayer?.duration ?? 0)
+                    seekAllVideoAudio(to: target)
                 } label: {
                     Image(systemName: "backward.end.fill")
                         .font(.system(size: 11.5, weight: .semibold))
@@ -1310,7 +1368,7 @@ struct FlowReviewSheet: View {
                 Button {
                     let target = activeKeptSegments.last?.upperBound ?? fullDuration
                     playhead = target
-                    audioPlayer?.currentTime = min(max(0, target), audioPlayer?.duration ?? 0)
+                    seekAllVideoAudio(to: target)
                 } label: {
                     Image(systemName: "forward.end.fill")
                         .font(.system(size: 11.5, weight: .semibold))
@@ -1535,7 +1593,8 @@ struct FlowReviewSheet: View {
             trimStart: trimStart,
             trimEnd: trimEnd,
             segments: segments,
-            playbackSpeed: playbackSpeed
+            playbackSpeed: playbackSpeed,
+            autoZoomSegments: autoZoomSegments
         )
         undoStack.append(snap)
         if undoStack.count > 40 {
@@ -1550,13 +1609,19 @@ struct FlowReviewSheet: View {
             trimStart: trimStart,
             trimEnd: trimEnd,
             segments: segments,
-            playbackSpeed: playbackSpeed
+            playbackSpeed: playbackSpeed,
+            autoZoomSegments: autoZoomSegments
         )
         redoStack.append(current)
         trimStart = prev.trimStart
         trimEnd = prev.trimEnd
         segments = prev.segments
         playbackSpeed = prev.playbackSpeed
+        autoZoomSegments = prev.autoZoomSegments
+        if let editId = editingAutoZoomId, !autoZoomSegments.contains(where: { $0.id == editId }) {
+            editingAutoZoomId = nil
+            activeViewerTool = .none
+        }
         applyAudioSpeed()
         syncHeaderMeta()
         showCutFeedback("Desfeito")
@@ -1568,22 +1633,126 @@ struct FlowReviewSheet: View {
             trimStart: trimStart,
             trimEnd: trimEnd,
             segments: segments,
-            playbackSpeed: playbackSpeed
+            playbackSpeed: playbackSpeed,
+            autoZoomSegments: autoZoomSegments
         )
         undoStack.append(current)
         trimStart = next.trimStart
         trimEnd = next.trimEnd
         segments = next.segments
         playbackSpeed = next.playbackSpeed
+        autoZoomSegments = next.autoZoomSegments
         applyAudioSpeed()
         syncHeaderMeta()
         showCutFeedback("Refeito")
     }
 
+    private func regenerateAutoZoomSuggestions() {
+        guard let session = flowSession, !session.clickEvents.isEmpty else {
+            showCutFeedback("Nenhum clique registrado neste vídeo")
+            return
+        }
+        pushUndoSnapshot()
+        autoZoomSegments = AutoZoomGenerator.generate(
+            clicks: session.clickEvents,
+            cssSize: session.cssSize,
+            duration: fullDuration,
+            config: autoZoomConfig,
+            acceptedByDefault: false
+        )
+        selectedAutoZoomId = autoZoomSegments.first?.id
+        editingAutoZoomId = nil
+        showCutFeedback("\(autoZoomSegments.count) \(autoZoomSegments.count == 1 ? "sugestão gerada" : "sugestões geradas")")
+    }
+
+    private func acceptAllAutoZoomSuggestions() {
+        guard autoZoomSegments.contains(where: { !$0.isAccepted }) else { return }
+        pushUndoSnapshot()
+        for idx in autoZoomSegments.indices {
+            autoZoomSegments[idx].isAccepted = true
+        }
+        showCutFeedback("Zooms automáticos ativados")
+    }
+
+    private func toggleAutoZoomAccepted(id: UUID) {
+        guard let idx = autoZoomSegments.firstIndex(where: { $0.id == id }) else { return }
+        pushUndoSnapshot()
+        autoZoomSegments[idx].isAccepted.toggle()
+        selectedAutoZoomId = id
+        showCutFeedback(autoZoomSegments[idx].isAccepted ? "Zoom ativado" : "Zoom desativado")
+    }
+
+    private func beginEditingAutoZoom(id: UUID) {
+        guard let idx = autoZoomSegments.firstIndex(where: { $0.id == id }) else { return }
+        selectedAutoZoomId = id
+        editingAutoZoomId = id
+        autoZoomSegments[idx].isAccepted = true
+        isPlaying = false
+        pauseAllVideoAudio()
+        let mid = (autoZoomSegments[idx].start + autoZoomSegments[idx].end) * 0.5
+        playhead = mid
+        seekAllVideoAudio(to: mid)
+        activeViewerTool = .zoom
+    }
+
+    private func removeAutoZoomSegment(id: UUID) {
+        guard autoZoomSegments.contains(where: { $0.id == id }) else { return }
+        pushUndoSnapshot()
+        autoZoomSegments.removeAll { $0.id == id }
+        if selectedAutoZoomId == id { selectedAutoZoomId = nil }
+        if editingAutoZoomId == id {
+            editingAutoZoomId = nil
+            if activeViewerTool == .zoom { activeViewerTool = .none }
+        }
+        showCutFeedback("Zoom removido")
+    }
+
+    private func clearAllAutoZoomSegments() {
+        guard !autoZoomSegments.isEmpty else { return }
+        pushUndoSnapshot()
+        autoZoomSegments.removeAll()
+        selectedAutoZoomId = nil
+        editingAutoZoomId = nil
+        if activeViewerTool == .zoom { activeViewerTool = .none }
+        showCutFeedback("Zooms automáticos removidos")
+    }
+
     private func applyAudioSpeed() {
-        guard let player = audioPlayer else { return }
-        player.enableRate = true
-        player.rate = Float(max(0.25, min(4.0, playbackSpeed)))
+        let rate = Float(max(0.25, min(4.0, playbackSpeed)))
+        if let player = audioPlayer {
+            player.enableRate = true
+            player.rate = rate
+        }
+        if let sysPlayer = systemAudioPlayer {
+            sysPlayer.enableRate = true
+            sysPlayer.rate = rate
+        }
+    }
+
+    private func pauseAllVideoAudio() {
+        audioPlayer?.pause()
+        systemAudioPlayer?.pause()
+    }
+
+    private func seekAllVideoAudio(to time: TimeInterval) {
+        if let player = audioPlayer {
+            player.currentTime = min(max(0, time), max(0, player.duration - 0.02))
+        }
+        if let sysPlayer = systemAudioPlayer {
+            sysPlayer.currentTime = min(max(0, time), max(0, sysPlayer.duration - 0.02))
+        }
+    }
+
+    private func applyAudioMixVolumes() {
+        audioPlayer?.volume = audioMixConfig.clampedMicVolume
+        systemAudioPlayer?.volume = audioMixConfig.clampedSystemVolume
+        includeAudioInExport = audioMixConfig.includeMic || audioMixConfig.includeSystemAudio
+        if !audioMixConfig.includeMic {
+            audioPlayer?.pause()
+        }
+        if !audioMixConfig.includeSystemAudio {
+            systemAudioPlayer?.pause()
+        }
     }
 
     private func splitAtPlayhead() {
@@ -1630,7 +1799,7 @@ struct FlowReviewSheet: View {
                 let nextKept = activeKeptSegments.first { $0.lowerBound >= segments[idx].end } ?? activeKeptSegments.first
                 if let nextKept {
                     playhead = nextKept.lowerBound
-                    audioPlayer?.currentTime = min(max(0, nextKept.lowerBound), audioPlayer?.duration ?? 0)
+                    seekAllVideoAudio(to: nextKept.lowerBound)
                 }
             }
             showCutFeedback("Trecho removido")
@@ -1691,7 +1860,7 @@ struct FlowReviewSheet: View {
         isPlaying = false
         let target = max(0, min(fullDuration, playhead + delta))
         playhead = target
-        audioPlayer?.currentTime = min(max(0, target), audioPlayer?.duration ?? 0)
+        seekAllVideoAudio(to: target)
     }
 
     private func togglePlayPause() {
@@ -1735,10 +1904,17 @@ struct FlowReviewSheet: View {
     }
 
     private func toggleAudioTrack() {
-        includeAudioInExport.toggle()
-        if !includeAudioInExport {
-            audioPlayer?.pause()
-        } else if isPlaying {
+        audioMixConfig.includeMic.toggle()
+        applyAudioMixVolumes()
+        if isPlaying && audioMixConfig.includeMic {
+            syncVideoAudio(playing: true, at: playhead)
+        }
+    }
+
+    private func toggleSystemAudioTrack() {
+        audioMixConfig.includeSystemAudio.toggle()
+        applyAudioMixVolumes()
+        if isPlaying && audioMixConfig.includeSystemAudio {
             syncVideoAudio(playing: true, at: playhead)
         }
     }
@@ -1782,12 +1958,12 @@ struct FlowReviewSheet: View {
         case 115, 126: // Home / Up
             let target = activeKeptSegments.first?.lowerBound ?? 0
             playhead = target
-            audioPlayer?.currentTime = min(max(0, target), audioPlayer?.duration ?? 0)
+            seekAllVideoAudio(to: target)
             return true
         case 119, 125: // End / Down
             let target = activeKeptSegments.last?.upperBound ?? fullDuration
             playhead = target
-            audioPlayer?.currentTime = min(max(0, target), audioPlayer?.duration ?? 0)
+            seekAllVideoAudio(to: target)
             return true
         case 51, 117: // Delete / Forward Delete
             if segments.count > 1 {
@@ -1916,7 +2092,7 @@ struct FlowReviewSheet: View {
                     activeViewerTool = .none
                 } else {
                     isPlaying = false
-                    audioPlayer?.pause()
+                    pauseAllVideoAudio()
                     activeViewerTool = .crop
                 }
             }
@@ -1940,7 +2116,7 @@ struct FlowReviewSheet: View {
                     activeViewerTool = .none
                 } else {
                     isPlaying = false
-                    audioPlayer?.pause()
+                    pauseAllVideoAudio()
                     activeViewerTool = .caption
                 }
             }
@@ -2018,6 +2194,7 @@ struct FlowReviewSheet: View {
                             loopRange: activeTrimRange,
                             activeSegments: activeKeptSegments,
                             timelineSegments: segments,
+                            autoZoomSegments: autoZoomSegments,
                             suppressCropPreview: activeViewerTool == .crop,
                             playbackSpeed: playbackSpeed,
                             loopPlayback: loopPlayback,
@@ -2027,15 +2204,17 @@ struct FlowReviewSheet: View {
                                 syncVideoAudio(playing: playing, at: playhead)
                             },
                             onScrub: { newTime in
-                                if let player = audioPlayer {
-                                    player.currentTime = min(max(0, newTime), player.duration)
-                                }
+                                seekAllVideoAudio(to: newTime)
                             }
                         )
                         .padding(8)
                         .frame(width: geo.size.width, height: geo.size.height)
 
                         if let segIdx = activeSegmentIndex, segments.indices.contains(segIdx) {
+                            let activeAutoZoomIdx = editingAutoZoomId.flatMap { editId in
+                                autoZoomSegments.firstIndex(where: { $0.id == editId })
+                            }
+
                             if activeViewerTool == .crop {
                                 ViewerCropOverlay(
                                     frameRect: videoRect,
@@ -2044,13 +2223,35 @@ struct FlowReviewSheet: View {
                                     onDragBegin: { pushUndoSnapshot() }
                                 )
                             } else if activeViewerTool == .zoom {
-                                ViewerZoomOverlay(
-                                    frameRect: videoRect,
-                                    zoomScale: $segments[segIdx].zoomScale,
-                                    focusX: $segments[segIdx].zoomFocusX,
-                                    focusY: $segments[segIdx].zoomFocusY,
-                                    onDragBegin: { pushUndoSnapshot() }
-                                )
+                                if let zIdx = activeAutoZoomIdx {
+                                    ViewerZoomOverlay(
+                                        frameRect: videoRect,
+                                        zoomScale: $autoZoomSegments[zIdx].zoomScale,
+                                        focusX: Binding(
+                                            get: { autoZoomSegments[zIdx].focusX },
+                                            set: {
+                                                autoZoomSegments[zIdx].focusX = $0
+                                                autoZoomSegments[zIdx].waypoints = []
+                                            }
+                                        ),
+                                        focusY: Binding(
+                                            get: { autoZoomSegments[zIdx].focusY },
+                                            set: {
+                                                autoZoomSegments[zIdx].focusY = $0
+                                                autoZoomSegments[zIdx].waypoints = []
+                                            }
+                                        ),
+                                        onDragBegin: { pushUndoSnapshot() }
+                                    )
+                                } else {
+                                    ViewerZoomOverlay(
+                                        frameRect: videoRect,
+                                        zoomScale: $segments[segIdx].zoomScale,
+                                        focusX: $segments[segIdx].zoomFocusX,
+                                        focusY: $segments[segIdx].zoomFocusY,
+                                        onDragBegin: { pushUndoSnapshot() }
+                                    )
+                                }
                             }
 
                             VStack {
@@ -2076,24 +2277,46 @@ struct FlowReviewSheet: View {
                                     )
                                     .padding(.bottom, 10)
                                 } else if activeViewerTool == .zoom {
-                                    ViewerZoomToolbar(
-                                        zoomScale: $segments[segIdx].zoomScale,
-                                        onSelectPreset: { val in
-                                            pushUndoSnapshot()
-                                            segments[segIdx].zoomScale = val
-                                            syncHeaderMeta()
-                                        },
-                                        onCenter: {
-                                            pushUndoSnapshot()
-                                            segments[segIdx].zoomFocusX = 0.5
-                                            segments[segIdx].zoomFocusY = 0.5
-                                        },
-                                        onDone: {
-                                            activeViewerTool = .none
-                                            syncHeaderMeta()
-                                        }
-                                    )
-                                    .padding(.bottom, 10)
+                                    if let zIdx = activeAutoZoomIdx {
+                                        ViewerZoomToolbar(
+                                            zoomScale: $autoZoomSegments[zIdx].zoomScale,
+                                            onSelectPreset: { val in
+                                                pushUndoSnapshot()
+                                                autoZoomSegments[zIdx].zoomScale = val
+                                                autoZoomSegments[zIdx].isAccepted = val > 1.01
+                                            },
+                                            onCenter: {
+                                                pushUndoSnapshot()
+                                                autoZoomSegments[zIdx].focusX = 0.5
+                                                autoZoomSegments[zIdx].focusY = 0.5
+                                                autoZoomSegments[zIdx].waypoints = []
+                                            },
+                                            onDone: {
+                                                activeViewerTool = .none
+                                                editingAutoZoomId = nil
+                                            }
+                                        )
+                                        .padding(.bottom, 10)
+                                    } else {
+                                        ViewerZoomToolbar(
+                                            zoomScale: $segments[segIdx].zoomScale,
+                                            onSelectPreset: { val in
+                                                pushUndoSnapshot()
+                                                segments[segIdx].zoomScale = val
+                                                syncHeaderMeta()
+                                            },
+                                            onCenter: {
+                                                pushUndoSnapshot()
+                                                segments[segIdx].zoomFocusX = 0.5
+                                                segments[segIdx].zoomFocusY = 0.5
+                                            },
+                                            onDone: {
+                                                activeViewerTool = .none
+                                                syncHeaderMeta()
+                                            }
+                                        )
+                                        .padding(.bottom, 10)
+                                    }
                                 } else if activeViewerTool == .caption {
                                     ViewerCaptionToolbar(
                                         captionText: $segments[segIdx].captionText,
@@ -2193,8 +2416,11 @@ struct FlowReviewSheet: View {
                         guard !(flowSession?.cameraFrames.isEmpty ?? true) else { return nil }
                         return vm.webcamConfig.isVisible ? .purple : .white.opacity(0.30)
                     case .audio:
-                        guard flowSession?.audioURL != nil else { return nil }
-                        return includeAudioInExport ? .green : .red.opacity(0.85)
+                        guard flowSession?.hasAnyAudio == true else { return nil }
+                        return audioMixConfig.hasActiveTrack(
+                            hasMicAudio: flowSession?.audioURL != nil,
+                            hasSystemAudio: flowSession?.systemAudioURL != nil
+                        ) ? .green : .red.opacity(0.85)
                     default:
                         return nil
                     }
@@ -2429,6 +2655,198 @@ struct FlowReviewSheet: View {
                     .controlSize(.small)
                     .font(.system(size: 12))
                     .foregroundStyle(Color.uishotInk)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Suavização do cursor")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color.uishotInkSecondary)
+
+                    SidebarSegmentedControl(
+                        options: CursorSmoothingStrength.allCases,
+                        selection: $vm.pointerConfig.cursorSmoothing,
+                        label: { $0.shortLabel },
+                        fontSize: 11.5
+                    )
+
+                    Text("Remove tremores usando mola criticamente amortecida sem rebote.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.uishotInkSecondary)
+                }
+            }
+
+            inspectorHairline
+
+            autoZoomInspectorSection
+        }
+    }
+
+    private var autoZoomInspectorSection: some View {
+        let clickCount = flowSession?.clickEvents.count ?? 0
+        let hasPending = autoZoomSegments.contains(where: { !$0.isAccepted })
+        let zoomLevelOptions: [Double] = [1.4, 1.6, 1.8, 2.0, 2.5]
+        let mergeWindowOptions: [Double] = [0.8, 1.6, 2.5]
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Zoom automático (cliques)")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.uishotInkSecondary)
+                Spacer()
+                Text("\(clickCount) \(clickCount == 1 ? "clique" : "cliques")")
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Color.uishotInkMuted)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Nível padrão")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.uishotInkMuted)
+                HStack(spacing: 4) {
+                    ForEach(zoomLevelOptions, id: \.self) { level in
+                        let isSelected = abs(autoZoomConfig.zoomScale - level) < 0.05
+                        Button(String(format: "%.1fx", level)) {
+                            autoZoomConfig.zoomScale = level
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium).monospacedDigit())
+                        .foregroundStyle(isSelected ? .white : Color.uishotInkSecondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isSelected ? Color.uishotBrand : Color.uishotSubtleFill)
+                        )
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Agrupar cliques próximos")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.uishotInkMuted)
+                HStack(spacing: 4) {
+                    ForEach(mergeWindowOptions, id: \.self) { window in
+                        let isSelected = abs(autoZoomConfig.mergeWindow - window) < 0.05
+                        Button(String(format: "%.1fs", window)) {
+                            autoZoomConfig.mergeWindow = window
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium).monospacedDigit())
+                        .foregroundStyle(isSelected ? .white : Color.uishotInkSecondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isSelected ? Color.uishotBrand : Color.uishotSubtleFill)
+                        )
+                    }
+                }
+            }
+
+            HStack(spacing: 6) {
+                FlowDockCapsuleButton(
+                    title: autoZoomSegments.isEmpty ? "Gerar dos cliques" : "Regerar",
+                    systemImage: "sparkles",
+                    isProminent: autoZoomSegments.isEmpty,
+                    isDisabled: clickCount == 0
+                ) {
+                    regenerateAutoZoomSuggestions()
+                }
+
+                if hasPending {
+                    FlowDockCapsuleButton(
+                        title: "Aceitar todos",
+                        systemImage: "checkmark",
+                        isProminent: true
+                    ) {
+                        acceptAllAutoZoomSuggestions()
+                    }
+                }
+
+                if !autoZoomSegments.isEmpty {
+                    Button {
+                        clearAllAutoZoomSegments()
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.uishotInkSecondary)
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(Color.uishotSubtleFill))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Limpar todos os zooms automáticos")
+                }
+            }
+
+            if !autoZoomSegments.isEmpty {
+                VStack(spacing: 5) {
+                    ForEach(autoZoomSegments) { seg in
+                        let isSelected = selectedAutoZoomId == seg.id
+                        HStack(spacing: 7) {
+                            Button {
+                                toggleAutoZoomAccepted(id: seg.id)
+                            } label: {
+                                Image(systemName: seg.isAccepted ? "checkmark.circle.fill" : "circle.dashed")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(seg.isAccepted ? Color.blue : Color.uishotInkMuted)
+                            }
+                            .buttonStyle(.plain)
+                            .help(seg.isAccepted ? "Desativar zoom" : "Aceitar sugestão de zoom")
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("\(FlowExporter.formatTimecode(seg.start)) → \(FlowExporter.formatTimecode(seg.end))")
+                                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(Color.uishotInk)
+                                Text("\(String(format: "%.1fx", seg.zoomScale)) · \(seg.clickCount) \(seg.clickCount == 1 ? "clique" : "cliques") · \(seg.isAccepted ? "Ativo" : "Sugestão")")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(seg.isAccepted ? Color.blue : Color.uishotInkSecondary)
+                            }
+
+                            Spacer(minLength: 4)
+
+                            Button {
+                                beginEditingAutoZoom(id: seg.id)
+                            } label: {
+                                Image(systemName: "scope")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color.uishotInk)
+                                    .frame(width: 22, height: 22)
+                                    .background(Circle().fill(Color.uishotSubtleFill))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Editar nível e ponto focal no viewer")
+
+                            Button {
+                                removeAutoZoomSegment(id: seg.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(Color.uishotInkSecondary)
+                                    .frame(width: 22, height: 22)
+                                    .background(Circle().fill(Color.uishotSubtleFill))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Remover este zoom")
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(isSelected ? Color.blue.opacity(0.18) : Color.uishotCardFill)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(
+                                    seg.isAccepted ? Color.blue.opacity(0.45) : Color.uishotBorder,
+                                    style: StrokeStyle(lineWidth: 0.75, dash: seg.isAccepted ? [] : [4, 3])
+                                )
+                        )
+                    }
+                }
+            } else if clickCount == 0 {
+                Text("Nenhum clique gravado neste vídeo. Você ainda pode usar o zoom manual direto no viewer.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.uishotInkSecondary)
             }
         }
     }
@@ -2538,18 +2956,43 @@ struct FlowReviewSheet: View {
                 .foregroundStyle(Color.uishotInk)
 
             if let audioURL = flowSession?.audioURL {
-                Toggle("Áudio narrado", isOn: $includeAudioInExport)
+                Toggle("Microfone (narração)", isOn: Binding(
+                    get: { audioMixConfig.includeMic },
+                    set: { enabled in
+                        audioMixConfig.includeMic = enabled
+                        applyAudioMixVolumes()
+                        if isPlaying && enabled {
+                            syncVideoAudio(playing: true, at: playhead)
+                        }
+                    }
+                ))
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .font(.system(size: 12.5))
                     .foregroundStyle(Color.uishotInk)
-                    .onChange(of: includeAudioInExport) { _, enabled in
-                        if !enabled {
-                            audioPlayer?.pause()
-                        } else if isPlaying {
-                            syncVideoAudio(playing: true, at: playhead)
-                        }
+
+                if audioMixConfig.includeMic {
+                    HStack(spacing: 8) {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.uishotInkSecondary)
+                        Slider(
+                            value: Binding(
+                                get: { Double(audioMixConfig.micVolume) },
+                                set: {
+                                    audioMixConfig.micVolume = Float($0)
+                                    applyAudioMixVolumes()
+                                }
+                            ),
+                            in: 0...1
+                        )
+                        .controlSize(.small)
+                        Text("\(Int((audioMixConfig.clampedMicVolume * 100).rounded()))%")
+                            .font(.system(size: 10.5).monospacedDigit())
+                            .foregroundStyle(Color.uishotInkSecondary)
+                            .frame(width: 34, alignment: .trailing)
                     }
+                }
 
                 if !transcriptSegments.isEmpty {
                     Toggle("Exibir legendas no vídeo", isOn: $includeSubtitlesInExport)
@@ -2651,7 +3094,77 @@ struct FlowReviewSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.uishotSubtleFill))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
-            } else {
+            }
+
+            if let sysAudioURL = flowSession?.systemAudioURL {
+                VStack(alignment: .leading, spacing: 10) {
+                    Toggle("Áudio do sistema", isOn: Binding(
+                        get: { audioMixConfig.includeSystemAudio },
+                        set: { enabled in
+                            audioMixConfig.includeSystemAudio = enabled
+                            applyAudioMixVolumes()
+                            if isPlaying && enabled {
+                                syncVideoAudio(playing: true, at: playhead)
+                            }
+                        }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color.uishotInk)
+
+                    if audioMixConfig.includeSystemAudio {
+                        HStack(spacing: 8) {
+                            Image(systemName: "speaker.wave.2.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.cyan)
+                            Slider(
+                                value: Binding(
+                                    get: { Double(audioMixConfig.systemVolume) },
+                                    set: {
+                                        audioMixConfig.systemVolume = Float($0)
+                                        applyAudioMixVolumes()
+                                    }
+                                ),
+                                in: 0...1
+                            )
+                            .controlSize(.small)
+                            Text("\(Int((audioMixConfig.clampedSystemVolume * 100).rounded()))%")
+                                .font(.system(size: 10.5).monospacedDigit())
+                                .foregroundStyle(Color.uishotInkSecondary)
+                                .frame(width: 34, alignment: .trailing)
+                        }
+                    }
+
+                    Text(sysAudioURL.lastPathComponent)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.uishotInkMuted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.uishotSubtleFill))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
+            }
+
+            if let sysWarn = vm.systemAudioWarning {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                    Text(sysWarn)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.uishotInkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.12)))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.orange.opacity(0.32), lineWidth: 0.75))
+            }
+
+            if flowSession?.audioURL == nil && flowSession?.systemAudioURL == nil {
                 HStack(spacing: 10) {
                     Image(systemName: "mic.slash")
                         .font(.system(size: 16))
@@ -2660,7 +3173,7 @@ struct FlowReviewSheet: View {
                         Text("Este fluxo foi gravado sem áudio")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Color.uishotInk)
-                        Text(vm.micWarning ?? "Ative um microfone na barra lateral antes de gravar.")
+                        Text(vm.micWarning ?? "Ative o microfone ou o áudio do sistema na barra lateral antes de gravar.")
                             .font(.system(size: 10.5))
                             .foregroundStyle(Color.uishotInkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -2741,9 +3254,7 @@ struct FlowReviewSheet: View {
                             HStack(alignment: .top, spacing: 8) {
                                 Button {
                                     playhead = seg.startTime
-                                    if let player = audioPlayer {
-                                        player.currentTime = min(max(0, seg.startTime), player.duration)
-                                    }
+                                    seekAllVideoAudio(to: seg.startTime)
                                 } label: {
                                     Text("\(FlowExporter.formatDuration(seg.startTime)) - \(FlowExporter.formatDuration(seg.endTime))")
                                         .font(.system(size: 10, weight: .medium).monospacedDigit())
@@ -2990,6 +3501,7 @@ struct FlowReviewSheet: View {
         let presetId = session.presetId
         let theme = session.theme
         let scaleVal = vm.scale
+        let autoZoomSnapshot = autoZoomSegments
 
         Task.detached {
             do {
@@ -3001,6 +3513,7 @@ struct FlowReviewSheet: View {
                     subtitles: subs,
                     includeSubtitles: burnSubs,
                     segment: activeSeg,
+                    autoZoomSegments: autoZoomSnapshot,
                     outputURL: outURL,
                     thumbURL: thumbURL
                 )
@@ -3683,6 +4196,7 @@ struct FlowReviewSheet: View {
                 loopRange: range,
                 activeSegments: kept,
                 timelineSegments: segments,
+                autoZoomSegments: autoZoomSegments,
                 playbackSpeed: playbackSpeed,
                 loopPlayback: true,
                 playhead: $playhead,
@@ -3691,9 +4205,7 @@ struct FlowReviewSheet: View {
                     syncVideoAudio(playing: playing, at: playhead)
                 },
                 onScrub: { newTime in
-                    if let player = audioPlayer {
-                        player.currentTime = min(max(0, newTime), player.duration)
-                    }
+                    seekAllVideoAudio(to: newTime)
                 }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3706,27 +4218,30 @@ struct FlowReviewSheet: View {
                 ) { editing in
                     if editing {
                         isPlaying = false
-                        audioPlayer?.pause()
-                    } else if let player = audioPlayer {
-                        player.currentTime = min(max(0, playhead), player.duration)
+                        pauseAllVideoAudio()
+                    } else {
+                        seekAllVideoAudio(to: playhead)
                     }
                 }
 
                 HStack(spacing: 10) {
                     HStack(spacing: 8) {
-                        if session.audioURL != nil {
+                        if session.hasAnyAudio {
                             FlowGlassTogglePill(
                                 title: "Áudio",
                                 systemImage: "speaker.wave.2.fill",
-                                isOn: $includeAudioInExport
+                                isOn: Binding(
+                                    get: { audioMixConfig.includeMic || audioMixConfig.includeSystemAudio },
+                                    set: { enabled in
+                                        audioMixConfig.includeMic = enabled
+                                        audioMixConfig.includeSystemAudio = enabled
+                                        applyAudioMixVolumes()
+                                        if isPlaying && enabled {
+                                            syncVideoAudio(playing: true, at: playhead)
+                                        }
+                                    }
+                                )
                             )
-                            .onChange(of: includeAudioInExport) { _, enabled in
-                                if !enabled {
-                                    audioPlayer?.pause()
-                                } else if isPlaying {
-                                    syncVideoAudio(playing: true, at: playhead)
-                                }
-                            }
                         }
                         if !transcriptSegments.isEmpty {
                             FlowGlassTogglePill(
@@ -3850,6 +4365,7 @@ struct FlowReviewSheet: View {
                     nonRemovedSegments: nonRemovedSegments,
                     keptSegments: activeKeptSegments,
                     timelineSegments: segments,
+                    autoZoomSegments: autoZoomSegments,
                     trimRange: activeTrimRange,
                     removedSegmentsCount: removedSegmentsCount,
                     playbackSpeed: playbackSpeed,
@@ -3857,7 +4373,20 @@ struct FlowReviewSheet: View {
                     exportedFileURL: exportedGifURL,
                     targetSegmentId: $exportTargetSegmentId,
                     exportPreset: $exportPreset,
-                    includeAudio: $includeAudioInExport,
+                    includeAudio: Binding(
+                        get: { audioMixConfig.includeMic },
+                        set: {
+                            audioMixConfig.includeMic = $0
+                            applyAudioMixVolumes()
+                        }
+                    ),
+                    includeSystemAudio: Binding(
+                        get: { audioMixConfig.includeSystemAudio },
+                        set: {
+                            audioMixConfig.includeSystemAudio = $0
+                            applyAudioMixVolumes()
+                        }
+                    ),
                     includeSubtitles: $includeSubtitlesInExport,
                     webcamVisible: $vm.webcamConfig.isVisible,
                     onTogglePointer: togglePointerTrack,
@@ -3929,29 +4458,55 @@ struct FlowReviewSheet: View {
     }
 
     private func prepareAudioPlayer() {
-        guard let url = flowSession?.audioURL, FileManager.default.fileExists(atPath: url.path) else {
+        let rate = Float(max(0.25, min(4.0, playbackSpeed)))
+        if let url = flowSession?.audioURL, FileManager.default.fileExists(atPath: url.path) {
+            let player = try? AVAudioPlayer(contentsOf: url)
+            player?.enableRate = true
+            player?.rate = rate
+            player?.volume = audioMixConfig.clampedMicVolume
+            player?.prepareToPlay()
+            audioPlayer = player
+        } else {
             audioPlayer = nil
-            return
         }
-        let player = try? AVAudioPlayer(contentsOf: url)
-        player?.enableRate = true
-        player?.rate = Float(max(0.25, min(4.0, playbackSpeed)))
-        player?.prepareToPlay()
-        audioPlayer = player
+
+        if let sysURL = flowSession?.systemAudioURL, FileManager.default.fileExists(atPath: sysURL.path) {
+            let sysPlayer = try? AVAudioPlayer(contentsOf: sysURL)
+            sysPlayer?.enableRate = true
+            sysPlayer?.rate = rate
+            sysPlayer?.volume = audioMixConfig.clampedSystemVolume
+            sysPlayer?.prepareToPlay()
+            systemAudioPlayer = sysPlayer
+        } else {
+            systemAudioPlayer = nil
+        }
     }
 
     private func syncVideoAudio(playing: Bool, at time: TimeInterval) {
-        guard includeAudioInExport, let player = audioPlayer else {
-            audioPlayer?.pause()
-            return
-        }
+        let rate = Float(max(0.25, min(4.0, playbackSpeed)))
         if playing {
-            player.enableRate = true
-            player.rate = Float(max(0.25, min(4.0, playbackSpeed)))
-            player.currentTime = min(max(0, time), max(0, player.duration - 0.02))
-            player.play()
+            if audioMixConfig.includeMic, let player = audioPlayer {
+                player.enableRate = true
+                player.rate = rate
+                player.volume = audioMixConfig.clampedMicVolume
+                player.currentTime = min(max(0, time), max(0, player.duration - 0.02))
+                player.play()
+            } else {
+                audioPlayer?.pause()
+            }
+
+            if audioMixConfig.includeSystemAudio, let sysPlayer = systemAudioPlayer {
+                sysPlayer.enableRate = true
+                sysPlayer.rate = rate
+                sysPlayer.volume = audioMixConfig.clampedSystemVolume
+                sysPlayer.currentTime = min(max(0, time), max(0, sysPlayer.duration - 0.02))
+                sysPlayer.play()
+            } else {
+                systemAudioPlayer?.pause()
+            }
         } else {
-            player.pause()
+            audioPlayer?.pause()
+            systemAudioPlayer?.pause()
         }
     }
 
@@ -3994,6 +4549,7 @@ struct FlowReviewSheet: View {
     private func stopAllAudio() {
         stopAudioOnlyPlayback()
         audioPlayer?.stop()
+        systemAudioPlayer?.stop()
     }
 
     private func runTranscription(audioURL: URL) {
@@ -4071,6 +4627,7 @@ struct FlowReviewSheet: View {
         let burnSubs = includeSubtitlesInExport && !subs.isEmpty
         let maxW = options?.customMaxWidth.map { min($0, 1440) } ?? exportPreset.gifMaxWidth
         let fps = options?.customFps.map { min($0, 24) } ?? exportPreset.gifFps
+        let autoZoomSnapshot = autoZoomSegments
         header.isExportingMedia = true
         header.exportStatusLabel = "GIF"
         header.exportProgress = 0
@@ -4090,6 +4647,7 @@ struct FlowReviewSheet: View {
                     trimRange: trimRange,
                     keptSegments: keptSegments,
                     timelineSegments: timelineSegments,
+                    autoZoomSegments: autoZoomSnapshot,
                     playbackSpeed: playbackSpeed,
                     destinationURL: destURL
                 ) { frac in
@@ -4147,7 +4705,12 @@ struct FlowReviewSheet: View {
         let camConfig = vm.webcamConfig
         let subs = transcriptSegments
         let burnSubs = includeSubtitlesInExport && !subs.isEmpty
-        let withAudio = includeAudioInExport && session.audioURL != nil
+        let mixSnapshot = audioMixConfig
+        let withAudio = mixSnapshot.hasActiveTrack(
+            hasMicAudio: session.audioURL != nil,
+            hasSystemAudio: session.systemAudioURL != nil
+        )
+        let autoZoomSnapshot = autoZoomSegments
         let maxW = options?.customMaxWidth ?? exportPreset.mp4MaxWidth
         let fps = options?.customFps ?? exportPreset.mp4Fps
         let bitrate = exportPreset.mp4Bitrate
@@ -4168,6 +4731,7 @@ struct FlowReviewSheet: View {
                     subtitles: subs,
                     includeSubtitles: burnSubs,
                     includeAudio: withAudio,
+                    audioMixConfig: mixSnapshot,
                     maxWidth: maxW,
                     fps: fps,
                     bitrate: bitrate,
@@ -4176,6 +4740,7 @@ struct FlowReviewSheet: View {
                     trimRange: trimRange,
                     keptSegments: keptSegments,
                     timelineSegments: timelineSegments,
+                    autoZoomSegments: autoZoomSnapshot,
                     playbackSpeed: playbackSpeed,
                     destinationURL: destURL
                 ) { frac in
@@ -4220,7 +4785,10 @@ struct FlowReviewSheet: View {
             name: header.sessionNameDraft,
             steps: stepsDraft,
             transcript: transcriptSegments,
-            exportPreset: exportPreset
+            exportPreset: exportPreset,
+            autoZoomSegments: autoZoomSegments,
+            autoZoomConfig: autoZoomConfig,
+            audioMixConfig: audioMixConfig
         )
 
         let targetSession = vm.targetSessionForFlow(session)
@@ -4248,7 +4816,11 @@ struct FlowReviewSheet: View {
         let camConfig = vm.webcamConfig
         let subs = transcriptSegments
         let burnSubs = includeSubtitlesInExport && !subs.isEmpty
-        let withAudio = includeAudioInExport && session.audioURL != nil
+        let mixSnapshot = audioMixConfig
+        let withAudio = mixSnapshot.hasActiveTrack(
+            hasMicAudio: session.audioURL != nil,
+            hasSystemAudio: session.systemAudioURL != nil
+        )
         let preset = exportPreset
         let gifMaxW = options?.customMaxWidth.map { min($0, 1440) } ?? preset.gifMaxWidth
         let gifFps = options?.customFps.map { min($0, 24) } ?? preset.gifFps
@@ -4264,6 +4836,7 @@ struct FlowReviewSheet: View {
         let fallbackJpeg = (normalized.first.flatMap { session.pageFrame(at: $0.lowerBound)?.jpegData }) ?? session.pageFrames.first?.jpegData
         let targetSessionId = targetSession.id
         let clipDuration = FlowTimelineMapper.totalOutputDuration(segments: normalized, speed: playbackSpeed)
+        let autoZoomSnapshot = autoZoomSegments
 
         exportError = nil
         savedSessionMedia = nil
@@ -4291,6 +4864,7 @@ struct FlowReviewSheet: View {
                         trimRange: trimRange,
                         keptSegments: keptSegments,
                         timelineSegments: timelineSegments,
+                        autoZoomSegments: autoZoomSnapshot,
                         playbackSpeed: playbackSpeed,
                         destinationURL: destURL
                     ) { frac in
@@ -4306,6 +4880,7 @@ struct FlowReviewSheet: View {
                         subtitles: subs,
                         includeSubtitles: burnSubs,
                         includeAudio: withAudio,
+                        audioMixConfig: mixSnapshot,
                         maxWidth: mp4MaxW,
                         fps: mp4Fps,
                         bitrate: preset.mp4Bitrate,
@@ -4314,6 +4889,7 @@ struct FlowReviewSheet: View {
                         trimRange: trimRange,
                         keptSegments: keptSegments,
                         timelineSegments: timelineSegments,
+                        autoZoomSegments: autoZoomSnapshot,
                         playbackSpeed: playbackSpeed,
                         destinationURL: destURL
                     ) { frac in
@@ -4388,6 +4964,7 @@ struct FlowReviewSheet: View {
         let camConfig = vm.webcamConfig
         let subs = transcriptSegments
         let preset = exportPreset
+        let autoZoomSnapshot = autoZoomSegments
 
         header.isExportingBundle = true
         header.bundleProgress = 0
@@ -4406,6 +4983,7 @@ struct FlowReviewSheet: View {
                     webcamConfig: camConfig,
                     transcriptSegments: subs,
                     exportPreset: preset,
+                    autoZoomSegments: autoZoomSnapshot,
                     destinationURL: destURL
                 ) { frac, phase in
                     Task { @MainActor in
@@ -4446,11 +5024,16 @@ struct FlowReviewSheet: View {
         let camConfig = vm.webcamConfig
         let subs = transcriptSegments
         let burnSubs = includeSubtitlesInExport && !subs.isEmpty
-        let withAudio = includeAudioInExport && (sessionOpt?.audioURL != nil)
+        let mixSnapshot = audioMixConfig
+        let withAudio = mixSnapshot.hasActiveTrack(
+            hasMicAudio: sessionOpt?.audioURL != nil,
+            hasSystemAudio: sessionOpt?.systemAudioURL != nil
+        )
         let preset = exportPreset
         let trimRange = activeHeaderTrimRange
         let keptSegments = activeHeaderKeptSegments
         let timelineSegments = activeHeaderTimelineSegments
+        let autoZoomSnapshot = autoZoomSegments
         let speed = activeHeaderSpeed
 
         guard let session = sessionOpt, !session.pageFrames.isEmpty else { return }
@@ -4468,12 +5051,14 @@ struct FlowReviewSheet: View {
                     subtitles: subs,
                     includeSubtitles: burnSubs,
                     includeAudio: withAudio,
+                    audioMixConfig: mixSnapshot,
                     maxWidth: preset.mp4MaxWidth,
                     fps: preset.mp4Fps,
                     bitrate: preset.mp4Bitrate,
                     trimRange: trimRange,
                     keptSegments: keptSegments,
                     timelineSegments: timelineSegments,
+                    autoZoomSegments: autoZoomSnapshot,
                     playbackSpeed: speed,
                     destinationURL: tempVideoURL
                 ) { frac in
@@ -4554,7 +5139,11 @@ struct FlowReviewSheet: View {
         let camConfig = vm.webcamConfig
         let subs = transcriptSegments
         let burnSubs = includeSubtitlesInExport && !subs.isEmpty
-        let withAudio = includeAudioInExport && session.audioURL != nil
+        let mixSnapshot = audioMixConfig
+        let withAudio = mixSnapshot.hasActiveTrack(
+            hasMicAudio: session.audioURL != nil,
+            hasSystemAudio: session.systemAudioURL != nil
+        )
         let preset = exportPreset
         let gifMaxW = min(options?.customMaxWidth ?? preset.gifMaxWidth, 960)
         let gifFps = min(options?.customFps ?? preset.gifFps, 15)
@@ -4562,6 +5151,7 @@ struct FlowReviewSheet: View {
         let mp4Fps = options?.customFps ?? preset.mp4Fps
         let codec = options?.codec ?? .h264
         let optimizeWeb = options?.optimizeForWeb ?? preset.defaultOptimizeForWeb
+        let autoZoomSnapshot = autoZoomSegments
 
         Task.detached {
             do {
@@ -4582,6 +5172,7 @@ struct FlowReviewSheet: View {
                         trimRange: trimRange,
                         keptSegments: keptSegments,
                         timelineSegments: timelineSegments,
+                        autoZoomSegments: autoZoomSnapshot,
                         playbackSpeed: playbackSpeed,
                         destinationURL: outURL
                     ) { frac in
@@ -4604,6 +5195,7 @@ struct FlowReviewSheet: View {
                         subtitles: subs,
                         includeSubtitles: burnSubs,
                         includeAudio: withAudio,
+                        audioMixConfig: mixSnapshot,
                         maxWidth: mp4MaxW,
                         fps: mp4Fps,
                         bitrate: min(preset.mp4Bitrate, 3_500_000),
@@ -4612,6 +5204,7 @@ struct FlowReviewSheet: View {
                         trimRange: trimRange,
                         keptSegments: keptSegments,
                         timelineSegments: timelineSegments,
+                        autoZoomSegments: autoZoomSnapshot,
                         playbackSpeed: playbackSpeed,
                         destinationURL: outURL
                     ) { frac in
@@ -5071,6 +5664,7 @@ struct FlowGifPlayerView: View {
     var loopRange: ClosedRange<TimeInterval>? = nil
     var activeSegments: [ClosedRange<TimeInterval>] = []
     var timelineSegments: [TimelineSegment] = []
+    var autoZoomSegments: [AutoZoomSegment] = []
     var suppressCropPreview: Bool = false
     var playbackSpeed: Double = 1.0
     var loopPlayback: Bool = true
@@ -5089,6 +5683,7 @@ struct FlowGifPlayerView: View {
             subtitles: subtitles,
             showSubtitles: showSubtitles,
             timelineSegments: timelineSegments,
+            autoZoomSegments: autoZoomSegments,
             suppressCropPreview: suppressCropPreview,
             timestamp: playhead
         )
@@ -5165,17 +5760,27 @@ private struct CutTimelineView: View {
     let screenThumbs: [NSImage]
     let webcamThumbs: [NSImage]
     let waveformPeaks: [Float]
+    var systemWaveformPeaks: [Float] = []
     let hasWebcam: Bool
     let hasAudio: Bool
+    var hasSystemAudio: Bool = false
     let isPointerVisible: Bool
     let isWebcamVisible: Bool
     let isAudioEnabled: Bool
+    var isSystemAudioEnabled: Bool = true
     let steps: [RecordedFlowStep]
+    var autoZoomSegments: [AutoZoomSegment] = []
+    var selectedAutoZoomId: UUID? = nil
     let onTogglePointer: () -> Void
     let onToggleWebcam: () -> Void
     let onToggleAudio: () -> Void
+    var onToggleSystemAudio: () -> Void = {}
     var onSelectSegment: (UUID) -> Void = { _ in }
     var onToggleSegmentRemoved: (UUID) -> Void = { _ in }
+    var onSelectAutoZoom: (UUID) -> Void = { _ in }
+    var onToggleAcceptAutoZoom: (UUID) -> Void = { _ in }
+    var onEditAutoZoom: (UUID) -> Void = { _ in }
+    var onDeleteAutoZoom: (UUID) -> Void = { _ in }
     let onScrubStart: () -> Void
     let onScrubEnd: (TimeInterval) -> Void
 
@@ -5186,14 +5791,27 @@ private struct CutTimelineView: View {
     private let headerWidth: CGFloat = 184
     private let rulerHeight: CGFloat = 30
     private let v1Height: CGFloat = 60
+    private let z1Height: CGFloat = 26
     private let v2Height: CGFloat = 44
     private let a1Height: CGFloat = 44
+    private let a2Height: CGFloat = 38
     private let trackSpacing: CGFloat = 5
     private let verticalPad: CGFloat = 7
     private let zoomSteps: [CGFloat] = [1.0, 2.0, 3.0, 4.0]
 
+    private var showsAutoZoomTrack: Bool {
+        !autoZoomSegments.isEmpty
+    }
+
     private var tracksAreaHeight: CGFloat {
-        v1Height + v2Height + a1Height + trackSpacing * 2 + verticalPad * 2
+        var total = v1Height + v2Height + a1Height + trackSpacing * 2 + verticalPad * 2
+        if showsAutoZoomTrack {
+            total += z1Height + trackSpacing
+        }
+        if hasSystemAudio {
+            total += a2Height + trackSpacing
+        }
+        return total
     }
 
     private var totalHeight: CGFloat {
@@ -5229,11 +5847,21 @@ private struct CutTimelineView: View {
                                     screenTrackLayer(width: canvasW)
                                         .frame(width: canvasW, height: v1Height)
 
+                                    if showsAutoZoomTrack {
+                                        autoZoomTrackLayer(width: canvasW)
+                                            .frame(width: canvasW, height: z1Height)
+                                    }
+
                                     webcamTrackLayer(width: canvasW)
                                         .frame(width: canvasW, height: v2Height)
 
                                     audioTrackLayer(width: canvasW)
                                         .frame(width: canvasW, height: a1Height)
+
+                                    if hasSystemAudio {
+                                        systemAudioTrackLayer(width: canvasW)
+                                            .frame(width: canvasW, height: a2Height)
+                                    }
                                 }
                                 .padding(.vertical, verticalPad)
 
@@ -5385,6 +6013,21 @@ private struct CutTimelineView: View {
                 .padding(.horizontal, 12)
                 .frame(height: v1Height)
 
+                if showsAutoZoomTrack {
+                    HStack(spacing: 8) {
+                        trackBadge("Z1", color: .blue)
+                        Text("Zoom")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color.uishotInk)
+                        Spacer(minLength: 4)
+                        Text("\(autoZoomSegments.filter(\.isAccepted).count)/\(autoZoomSegments.count)")
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(Color.uishotInkSecondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: z1Height)
+                }
+
                 // V2 Webcam
                 HStack(spacing: 8) {
                     trackBadge("V2", color: hasWebcam ? .purple : .gray.opacity(0.45))
@@ -5426,6 +6069,27 @@ private struct CutTimelineView: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: a1Height)
+
+                if hasSystemAudio {
+                    HStack(spacing: 8) {
+                        trackBadge("A2", color: .cyan)
+                        Text("Sist.")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color.uishotInk)
+                        Spacer(minLength: 4)
+                        Button(action: onToggleSystemAudio) {
+                            Image(systemName: isSystemAudioEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(isSystemAudioEnabled ? Color.uishotInk : Color.red.opacity(0.85))
+                                .frame(width: 26, height: 26)
+                                .background(Circle().fill(isSystemAudioEnabled ? Color.uishotSubtleFill : Color.uishotCardFill))
+                        }
+                        .buttonStyle(.plain)
+                        .help(isSystemAudioEnabled ? "Mutar áudio do sistema" : "Ativar áudio do sistema")
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: a2Height)
+                }
             }
             .padding(.vertical, verticalPad)
         }
@@ -5524,6 +6188,69 @@ private struct CutTimelineView: View {
         )
     }
 
+    private func autoZoomTrackLayer(width: CGFloat) -> some View {
+        let safeDur = max(0.3, duration)
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(Color.blue.opacity(0.08))
+
+            ForEach(autoZoomSegments) { seg in
+                let xStart = CGFloat(min(1, max(0, seg.start / safeDur))) * width
+                let xEnd = CGFloat(min(1, max(0, seg.end / safeDur))) * width
+                let segW = max(14, xEnd - xStart)
+                let isSelected = selectedAutoZoomId == seg.id
+
+                ZStack {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(seg.isAccepted ? Color.blue.opacity(isSelected ? 0.72 : 0.50) : Color.blue.opacity(0.14))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? Color.white.opacity(0.9) : Color.blue.opacity(seg.isAccepted ? 0.85 : 0.55),
+                                    style: StrokeStyle(lineWidth: isSelected ? 1.4 : 1.0, dash: seg.isAccepted ? [] : [4, 3])
+                                )
+                        )
+
+                    if segW >= 34 {
+                        HStack(spacing: 3) {
+                            Image(systemName: seg.isAccepted ? "plus.magnifyingglass" : "sparkles")
+                                .font(.system(size: 8.5, weight: .bold))
+                            Text(String(format: "%.1fx", seg.zoomScale))
+                                .font(.system(size: 9, weight: .bold).monospacedDigit())
+                        }
+                        .foregroundStyle(seg.isAccepted ? .white : Color.uishotInk)
+                        .lineLimit(1)
+                    }
+                }
+                .frame(width: segW, height: z1Height - 4)
+                .offset(x: xStart, y: 2)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    onToggleAcceptAutoZoom(seg.id)
+                }
+                .onTapGesture {
+                    onSelectAutoZoom(seg.id)
+                }
+                .contextMenu {
+                    Button(seg.isAccepted ? "Desativar zoom" : "Aceitar sugestão") {
+                        onToggleAcceptAutoZoom(seg.id)
+                    }
+                    Button("Editar nível e foco…") {
+                        onEditAutoZoom(seg.id)
+                    }
+                    Divider()
+                    Button("Remover", role: .destructive) {
+                        onDeleteAutoZoom(seg.id)
+                    }
+                }
+                .help(seg.isAccepted
+                      ? "Zoom ativo \(String(format: "%.1fx", seg.zoomScale)) (clique duplo para desativar)"
+                      : "Sugestão de zoom (clique duplo para aceitar)")
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+    }
+
     private func webcamTrackLayer(width: CGFloat) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -5607,6 +6334,45 @@ private struct CutTimelineView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .strokeBorder(hasAudio ? Color.green.opacity(isAudioEnabled ? 0.42 : 0.18) : Color.uishotSubtleFill, lineWidth: 0.75)
+        )
+    }
+
+    private func systemAudioTrackLayer(width: CGFloat) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.cyan.opacity(0.14))
+
+            Canvas { ctx, size in
+                let bars = systemWaveformPeaks.isEmpty ? Array(repeating: Float(0.20), count: 80) : systemWaveformPeaks
+                let step = size.width / CGFloat(max(1, bars.count))
+                let barW = max(1.2, step * 0.62)
+                let midY = size.height / 2
+                let maxBarH = size.height * 0.78
+                for (idx, peak) in bars.enumerated() {
+                    let x = CGFloat(idx) * step
+                    let h = max(2.0, CGFloat(peak) * maxBarH)
+                    let rect = CGRect(x: x, y: midY - h / 2, width: barW, height: h)
+                    ctx.fill(
+                        Path(roundedRect: rect, cornerRadius: barW / 2),
+                        with: .color(Color.cyan.opacity(isSystemAudioEnabled ? 0.78 : 0.25))
+                    )
+                }
+            }
+            .opacity(isSystemAudioEnabled ? 1.0 : 0.42)
+
+            if !isSystemAudioEnabled {
+                Text("Mudo")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(Color.uishotInk)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Capsule(style: .continuous).fill(Color.red.opacity(0.75)))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.cyan.opacity(isSystemAudioEnabled ? 0.42 : 0.18), lineWidth: 0.75)
         )
     }
 
@@ -5962,6 +6728,7 @@ private struct FlowGifCanvasView: NSViewRepresentable {
     let subtitles: [TranscriptSegment]
     let showSubtitles: Bool
     var timelineSegments: [TimelineSegment] = []
+    var autoZoomSegments: [AutoZoomSegment] = []
     var suppressCropPreview: Bool = false
     let timestamp: TimeInterval
 
@@ -5977,6 +6744,7 @@ private struct FlowGifCanvasView: NSViewRepresentable {
             subtitles: subtitles,
             showSubtitles: showSubtitles,
             timelineSegments: timelineSegments,
+            autoZoomSegments: autoZoomSegments,
             suppressCropPreview: suppressCropPreview,
             timestamp: timestamp
         )
@@ -5990,6 +6758,7 @@ private final class FlowGifCanvasNSView: NSView {
     private var subtitles: [TranscriptSegment] = []
     private var showSubtitles: Bool = false
     private var timelineSegments: [TimelineSegment] = []
+    private var autoZoomSegments: [AutoZoomSegment] = []
     private var suppressCropPreview: Bool = false
     private var timestamp: TimeInterval = 0
     private var cachedFrameTimestamp: TimeInterval = -1
@@ -5998,6 +6767,8 @@ private final class FlowGifCanvasNSView: NSView {
     private var cachedCamWasCutout: Bool = false
     private var cachedCamImage: CGImage?
     private var cutoutCache: [TimeInterval: CGImage] = [:]
+    private var cachedCursorTrack: SmoothedCursorTrack?
+    private var cachedCursorTrackKey: String = ""
 
     func update(
         session: RecordedFlowSession,
@@ -6006,16 +6777,19 @@ private final class FlowGifCanvasNSView: NSView {
         subtitles: [TranscriptSegment],
         showSubtitles: Bool,
         timelineSegments: [TimelineSegment],
+        autoZoomSegments: [AutoZoomSegment],
         suppressCropPreview: Bool,
         timestamp: TimeInterval
     ) {
-        if self.session?.startedAt != session.startedAt {
+        if self.session?.id != session.id || self.session?.startedAt != session.startedAt {
             cachedFrameTimestamp = -1
             cachedImage = nil
             cachedCamTimestamp = -1
             cachedCamWasCutout = false
             cachedCamImage = nil
             cutoutCache.removeAll()
+            cachedCursorTrack = nil
+            cachedCursorTrackKey = ""
         }
         self.session = session
         self.pointerConfig = pointerConfig
@@ -6023,8 +6797,17 @@ private final class FlowGifCanvasNSView: NSView {
         self.subtitles = subtitles
         self.showSubtitles = showSubtitles
         self.timelineSegments = timelineSegments
+        self.autoZoomSegments = autoZoomSegments
         self.suppressCropPreview = suppressCropPreview
         self.timestamp = timestamp
+        let trackKey = "\(session.id.uuidString)-\(session.cursorSamples.count)-\(pointerConfig.cursorSmoothing.rawValue)"
+        if cachedCursorTrackKey != trackKey {
+            cachedCursorTrack = CursorSmoother.buildTrack(
+                samples: session.cursorSamples,
+                strength: pointerConfig.cursorSmoothing
+            )
+            cachedCursorTrackKey = trackKey
+        }
         if let frame = session.pageFrame(at: timestamp), frame.timestamp != cachedFrameTimestamp {
             cachedImage = FlowExporter.decodeCGImage(from: frame.jpegData)
             cachedFrameTimestamp = frame.timestamp
@@ -6104,6 +6887,8 @@ private final class FlowGifCanvasNSView: NSView {
             timestamp: timestamp,
             pointerConfig: pointerConfig,
             segment: activeSeg,
+            autoZoomSegments: autoZoomSegments,
+            smoothedCursorTrack: cachedCursorTrack,
             ignoreCropAndZoom: suppressCropPreview
         )
 

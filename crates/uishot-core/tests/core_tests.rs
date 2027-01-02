@@ -1,9 +1,9 @@
 use uishot_core::{
-    assert_capture_url, build_jobs, default_presets, filename_for, find_preset, is_local_host,
-    normalize_route_url, normalize_url, parent_path_for, parse_cookie_header,
-    resolve_custom_viewport, route_pattern, slug_from_url, sort_routes_hierarchically,
-    url_with_print_theme, CaptureRequest, CoreError, CustomPresetInput, DiscoveredRoute,
-    OutputFormat, PrintScale, PrintTheme,
+    assert_capture_url, build_jobs, default_presets, default_purpose_presets, filename_for,
+    find_preset, find_purpose_preset, is_local_host, normalize_route_url, normalize_url,
+    parent_path_for, parse_cookie_header, resolve_custom_viewport, route_pattern, slug_from_url,
+    sort_routes_hierarchically, url_with_print_theme, CaptureRequest, CoreError, CustomPresetInput,
+    DiscoveredRoute, OutputFormat, PrintScale, PrintTheme, PurposePreset,
 };
 
 #[test]
@@ -304,4 +304,39 @@ fn route_normalization_filters_and_patterns() {
         paths,
         vec!["/", "/dashboard", "/dashboard/reports", "/settings"]
     );
+}
+
+#[test]
+fn purpose_presets_reference_valid_catalog_and_lookup() {
+    let presets = default_purpose_presets();
+    assert_eq!(presets.len(), 4);
+
+    let expected_ids = [
+        "documentacao",
+        "revisao-pr",
+        "hero-landing",
+        "redes-sociais",
+    ];
+    for id in expected_ids {
+        let found = find_purpose_preset(id).expect("preset integrado deve existir");
+        assert_eq!(found.id, id);
+        assert!(!found.name.is_empty());
+        assert!(!found.description.is_empty());
+        assert!(!found.themes.is_empty());
+        assert!(!found.preset_ids.is_empty() || found.include_window);
+        for dev_id in &found.preset_ids {
+            assert!(
+                find_preset(dev_id).is_some(),
+                "dispositivo desconhecido {dev_id} em {id}"
+            );
+        }
+
+        let json = serde_json::to_string(&found).unwrap();
+        let decoded: PurposePreset = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, found);
+    }
+
+    assert!(find_purpose_preset("  DOCUMENTACAO ").is_some());
+    assert!(find_purpose_preset("inexistente").is_none());
+    assert!(find_purpose_preset("   ").is_none());
 }

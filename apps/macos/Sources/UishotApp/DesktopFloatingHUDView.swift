@@ -434,6 +434,32 @@ struct DesktopFloatingHUDView: View {
                         .help("Atualizar microfones")
                     }
                 }
+
+                Divider()
+                    .background(Color.white.opacity(0.14))
+
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Áudio do sistema")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text("Exclui o áudio do próprio uishot")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.white.opacity(0.62))
+                    }
+                    Spacer()
+                    Toggle(
+                        "",
+                        isOn: Binding(
+                            get: { vm.isSystemAudioEnabled },
+                            set: { vm.setSystemAudioEnabled($0) }
+                        )
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .disabled(vm.isRecordingFlow)
+                }
             }
         }
     }
@@ -703,6 +729,21 @@ struct DesktopFloatingHUDView: View {
             .help(vm.selectedMicId.isEmpty
                   ? "Microfone desativado"
                   : (vm.isRecordingMicMuted ? "Reativar microfone" : "Silenciar microfone"))
+
+            if vm.isSystemAudioEnabled {
+                Button {
+                    vm.toggleRecordingSystemAudioMute()
+                } label: {
+                    let sysOn = vm.isSystemAudioRecordingActive && !vm.isRecordingSystemAudioMuted
+                    Image(systemName: sysOn ? "speaker.wave.2.fill" : "speaker.slash")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(sysOn ? Color.cyan : .white.opacity(0.65))
+                        .frame(width: 30, height: 30)
+                        .background(Capsule(style: .continuous).fill(Color.white.opacity(0.10)))
+                }
+                .buttonStyle(.plain)
+                .help(vm.isRecordingSystemAudioMuted ? "Reativar áudio do sistema" : "Silenciar áudio do sistema")
+            }
 
             Button {
                 vm.toggleRecordingWebcam()

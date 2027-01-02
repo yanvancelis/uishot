@@ -753,6 +753,249 @@ enum FlowAudioWaveform {
     }
 }
 
+/// Configuração de mixagem de áudio (microfone/narração + áudio do sistema) na reprodução e exportação.
+struct AudioMixConfig: Equatable, Codable, Sendable {
+    var includeMic: Bool = true
+    var includeSystemAudio: Bool = true
+    var micVolume: Float = 1.0
+    var systemVolume: Float = 0.85
+
+    var clampedMicVolume: Float {
+        max(0.0, min(1.0, micVolume))
+    }
+
+    var clampedSystemVolume: Float {
+        max(0.0, min(1.0, systemVolume))
+    }
+
+    nonisolated func hasActiveTrack(hasMicAudio: Bool, hasSystemAudio: Bool) -> Bool {
+        let micActive = hasMicAudio && includeMic && clampedMicVolume > 0.001
+        let sysActive = hasSystemAudio && includeSystemAudio && clampedSystemVolume > 0.001
+        return micActive || sysActive
+    }
+
+    nonisolated func activeSources(micURL: URL?, systemURL: URL?) -> [(url: URL, volume: Float)] {
+        let fm = FileManager.default
+        var sources: [(url: URL, volume: Float)] = []
+        if includeMic, clampedMicVolume > 0.001, let micURL, fm.fileExists(atPath: micURL.path) {
+            sources.append((micURL, clampedMicVolume))
+        }
+        if includeSystemAudio, clampedSystemVolume > 0.001, let systemURL, fm.fileExists(atPath: systemURL.path) {
+            sources.append((systemURL, clampedSystemVolume))
+        }
+        return sources
+    }
+}
+
+/// Gravador de amostras de áudio vindas do ScreenCaptureKit (`SCStreamOutputType.audio`) para `.m4a`.
+final class SystemAudioSampleWriter: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "com.yanvancelis.uishot.system-audio-writer")
+    private let lock = NSLock()
+    private var assetWriter: AVAssetWriter?
+    private var writerInput: AVAssetWriterInput?
+    private var outputURL: URL?
+    private var hasStartedWriting = false
+    private var isStopped = false
+    private var isMuted = false
+    private var lastLevelReportTime: TimeInterval = 0
+    private var onLevel: (@Sendable (Float) -> Void)?
+
+    func start(outputURL: URL, onLevel: (@Sendable (Float) -> Void)? = nil) throws {
+        try? FileManager.default.removeItem(at: outputURL)
+        let writer = try AVAssetWriter(outputURL: outputURL, fileType: .m4a)
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 48_000,
+            AVNumberOfChannelsKey: 2,
+            AVEncoderBitRateKey: 192_000,
+        ]
+        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
+        input.expectsMediaDataInRealTime = true
+        guard writer.canAdd(input) else {
+            throw FlowAudioError.writerSetupFailed("Falha ao configurar codec AAC para áudio do sistema.")
+        }
+        writer.add(input)
+        guard writer.startWriting() else {
+            throw FlowAudioError.writerSetupFailed(writer.error?.localizedDescription ?? "Erro desconhecido.")
+        }
+
+        lock.withLock {
+            self.assetWriter = writer
+            self.writerInput = input
+            self.outputURL = outputURL
+            self.hasStartedWriting = false
+            self.isStopped = false
+            self.onLevel = onLevel
+        }
+    }
+
+    func setMuted(_ muted: Bool) {
+        lock.withLock {
+            isMuted = muted
+        }
+    }
+
+    func append(_ sampleBuffer: CMSampleBuffer) {
+        guard CMSampleBufferIsValid(sampleBuffer),
+              CMSampleBufferDataIsReady(sampleBuffer),
+              CMSampleBufferGetNumSamples(sampleBuffer) > 0 else { return }
+
+        let state = lock.withLock {
+            (stopped: isStopped, muted: isMuted, writer: assetWriter, input: writerInput, started: hasStartedWriting, levelCb: onLevel)
+        }
+        guard !state.stopped else { return }
+
+        if state.muted {
+            Self.zeroSampleBuffer(sampleBuffer)
+        }
+
+        queue.async { [weak self] in
+            guard let self else { return }
+            let current = self.lock.withLock {
+                (stopped: self.isStopped, writer: self.assetWriter, input: self.writerInput, started: self.hasStartedWriting)
+            }
+            guard !current.stopped,
+                  let writer = current.writer,
+                  let input = current.input,
+                  writer.status == .writing else {
+                return
+            }
+            if !current.started {
+                let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+                writer.startSession(atSourceTime: pts)
+                self.lock.withLock {
+                    self.hasStartedWriting = true
+                }
+            }
+            if input.isReadyForMoreMediaData {
+                input.append(sampleBuffer)
+            }
+        }
+
+        if let levelCb = state.levelCb {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastLevelReportTime >= 0.08 {
+                lastLevelReportTime = now
+                levelCb(state.muted ? 0 : Self.computeNormalizedLevel(from: sampleBuffer))
+            }
+        }
+    }
+
+    func finish() async -> URL? {
+        let alreadyStopped = lock.withLock { () -> Bool in
+            if isStopped { return true }
+            isStopped = true
+            onLevel = nil
+            return false
+        }
+        if alreadyStopped {
+            return lock.withLock { outputURL }
+        }
+
+        return await withCheckedContinuation { cont in
+            queue.async { [weak self] in
+                guard let self else {
+                    cont.resume(returning: nil)
+                    return
+                }
+                let state = self.lock.withLock { () -> (AVAssetWriter?, AVAssetWriterInput?, Bool, URL?) in
+                    let res = (self.assetWriter, self.writerInput, self.hasStartedWriting, self.outputURL)
+                    self.assetWriter = nil
+                    self.writerInput = nil
+                    return res
+                }
+                guard let writer = state.0, state.2 else {
+                    state.0?.cancelWriting()
+                    if let url = state.3 {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                    cont.resume(returning: nil)
+                    return
+                }
+                state.1?.markAsFinished()
+                writer.finishWriting {
+                    if writer.status == .completed,
+                       let url = state.3,
+                       FileManager.default.fileExists(atPath: url.path) {
+                        cont.resume(returning: url)
+                    } else {
+                        if let url = state.3 {
+                            try? FileManager.default.removeItem(at: url)
+                        }
+                        cont.resume(returning: nil)
+                    }
+                }
+            }
+        }
+    }
+
+    nonisolated private static func zeroSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
+        if let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) {
+            var totalLength = 0
+            var dataPointer: UnsafeMutablePointer<Int8>?
+            let status = CMBlockBufferGetDataPointer(
+                blockBuffer,
+                atOffset: 0,
+                lengthAtOffsetOut: nil,
+                totalLengthOut: &totalLength,
+                dataPointerOut: &dataPointer
+            )
+            if status == kCMBlockBufferNoErr, let dataPointer, totalLength > 0 {
+                memset(dataPointer, 0, totalLength)
+            }
+        }
+    }
+
+    nonisolated private static func computeNormalizedLevel(from sampleBuffer: CMSampleBuffer) -> Float {
+        guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return 0 }
+        var totalLength = 0
+        var dataPointer: UnsafeMutablePointer<Int8>?
+        let status = CMBlockBufferGetDataPointer(
+            blockBuffer,
+            atOffset: 0,
+            lengthAtOffsetOut: nil,
+            totalLengthOut: &totalLength,
+            dataPointerOut: &dataPointer
+        )
+        guard status == kCMBlockBufferNoErr, let dataPointer, totalLength >= 4 else { return 0 }
+        guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc)?.pointee else {
+            return 0
+        }
+        let isFloat = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
+        var sumSquares: Double = 0
+        var countSample = 0
+        if isFloat && asbd.mBitsPerChannel == 32 {
+            let count = totalLength / MemoryLayout<Float>.size
+            let floats = dataPointer.withMemoryRebound(to: Float.self, capacity: count) { $0 }
+            let step = max(1, count / 256)
+            var idx = 0
+            while idx < count {
+                let s = Double(floats[idx])
+                sumSquares += s * s
+                countSample += 1
+                idx += step
+            }
+        } else if asbd.mBitsPerChannel == 16 {
+            let count = totalLength / MemoryLayout<Int16>.size
+            let ints = dataPointer.withMemoryRebound(to: Int16.self, capacity: count) { $0 }
+            let step = max(1, count / 256)
+            var idx = 0
+            while idx < count {
+                let s = Double(ints[idx]) / 32768.0
+                sumSquares += s * s
+                countSample += 1
+                idx += step
+            }
+        } else {
+            return 0
+        }
+        guard countSample > 0 else { return 0 }
+        let rms = sqrt(sumSquares / Double(countSample))
+        return Float(min(1.0, max(0.0, rms * 4.0)))
+    }
+}
+
 enum FlowVideoExporter {
     nonisolated static func exportMP4(
         session: RecordedFlowSession,
@@ -761,6 +1004,7 @@ enum FlowVideoExporter {
         subtitles: [TranscriptSegment],
         includeSubtitles: Bool,
         includeAudio: Bool,
+        audioMixConfig: AudioMixConfig? = nil,
         maxWidth: Int,
         fps: Int,
         bitrate: Int? = nil,
@@ -769,6 +1013,7 @@ enum FlowVideoExporter {
         trimRange: ClosedRange<TimeInterval>? = nil,
         keptSegments: [ClosedRange<TimeInterval>]? = nil,
         timelineSegments: [TimelineSegment] = [],
+        autoZoomSegments: [AutoZoomSegment] = [],
         playbackSpeed: Double = 1.0,
         destinationURL: URL,
         onProgress: @escaping @Sendable (Double) -> Void
@@ -845,8 +1090,29 @@ enum FlowVideoExporter {
         }
         writer.startSession(atSourceTime: .zero)
 
+        let resolvedMix: AudioMixConfig
+        if let audioMixConfig {
+            resolvedMix = audioMixConfig
+        } else {
+            resolvedMix = AudioMixConfig(
+                includeMic: includeAudio,
+                includeSystemAudio: includeAudio,
+                micVolume: 1.0,
+                systemVolume: 0.85
+            )
+        }
+        let audioSources = resolvedMix.activeSources(
+            micURL: session.audioURL,
+            systemURL: session.systemAudioURL
+        )
+        let willMuxAudio = !audioSources.isEmpty
+
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let drawRect = CGRect(x: 0, y: 0, width: targetW, height: targetH)
+        let smoothedCursorTrack = CursorSmoother.buildTrack(
+            samples: session.cursorSamples,
+            strength: pointerConfig.cursorSmoothing
+        )
         var cachedFrameTimestamp: TimeInterval = -1
         var cachedPageImage: CGImage = firstImage
         var cachedCamTimestamp: TimeInterval = -1
@@ -903,7 +1169,9 @@ enum FlowVideoExporter {
                         session: session,
                         timestamp: t,
                         pointerConfig: pointerConfig,
-                        segment: activeSeg
+                        segment: activeSeg,
+                        autoZoomSegments: autoZoomSegments,
+                        smoothedCursorTrack: smoothedCursorTrack
                     )
 
                     if webcamConfig.isVisible, let camFrame = session.cameraFrame(at: t) {
@@ -946,7 +1214,7 @@ enum FlowVideoExporter {
             adaptor.append(pixelBuffer, withPresentationTime: pts)
 
             if idx % 5 == 0 || idx == frameCount - 1 {
-                let progressMax = (includeAudio && session.audioURL != nil) ? 0.85 : 1.0
+                let progressMax = willMuxAudio ? 0.85 : 1.0
                 onProgress((Double(idx + 1) / Double(frameCount)) * progressMax)
             }
         }
@@ -963,10 +1231,10 @@ enum FlowVideoExporter {
         }
 
         try? FileManager.default.removeItem(at: destinationURL)
-        if includeAudio, let audioURL = session.audioURL, FileManager.default.fileExists(atPath: audioURL.path) {
+        if willMuxAudio {
             try await muxVideoAndAudio(
                 videoURL: tempVideoURL,
-                audioURL: audioURL,
+                audioSources: audioSources,
                 segments: segments,
                 playbackSpeed: playbackSpeed,
                 codec: codec,
@@ -984,7 +1252,7 @@ enum FlowVideoExporter {
 
     nonisolated private static func muxVideoAndAudio(
         videoURL: URL,
-        audioURL: URL,
+        audioSources: [(url: URL, volume: Float)],
         segments: [ClosedRange<TimeInterval>],
         playbackSpeed: Double,
         codec: FlowVideoCodec,
@@ -992,7 +1260,6 @@ enum FlowVideoExporter {
         destinationURL: URL
     ) async throws {
         let videoAsset = AVURLAsset(url: videoURL)
-        let audioAsset = AVURLAsset(url: audioURL)
         let composition = AVMutableComposition()
 
         let videoTracks = try await videoAsset.loadTracks(withMediaType: .video)
@@ -1003,12 +1270,19 @@ enum FlowVideoExporter {
         let videoDuration = try await videoAsset.load(.duration)
         try dstVideo.insertTimeRange(CMTimeRange(start: .zero, duration: videoDuration), of: srcVideo, at: .zero)
 
-        let audioTracks = try await audioAsset.loadTracks(withMediaType: .audio)
-        if let srcAudio = audioTracks.first,
-           let dstAudio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
-            let audioDuration = try await audioAsset.load(.duration)
-            let clampedSpeed = max(0.25, min(4.0, playbackSpeed))
-            let needsScaling = abs(clampedSpeed - 1.0) > 0.01
+        let clampedSpeed = max(0.25, min(4.0, playbackSpeed))
+        let needsScaling = abs(clampedSpeed - 1.0) > 0.01
+        var mixInputParams: [AVMutableAudioMixInputParameters] = []
+
+        for source in audioSources {
+            let audioAsset = AVURLAsset(url: source.url)
+            guard let audioTracks = try? await audioAsset.loadTracks(withMediaType: .audio),
+                  let srcAudio = audioTracks.first,
+                  let dstAudio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+                continue
+            }
+            let audioDuration = (try? await audioAsset.load(.duration)) ?? .zero
+            guard CMTimeCompare(audioDuration, .zero) > 0 else { continue }
             var insertCursor = CMTime.zero
 
             for seg in segments {
@@ -1047,6 +1321,11 @@ enum FlowVideoExporter {
                 let excess = CMTimeSubtract(insertCursor, videoDuration)
                 dstAudio.removeTimeRange(CMTimeRange(start: videoDuration, duration: excess))
             }
+
+            let clampedVolume = max(0.0, min(1.0, source.volume))
+            let params = AVMutableAudioMixInputParameters(track: dstAudio)
+            params.setVolume(clampedVolume, at: .zero)
+            mixInputParams.append(params)
         }
 
         let exportPresetName = codec == .hevc ? AVAssetExportPresetHEVCHighestQuality : AVAssetExportPresetHighestQuality
@@ -1056,6 +1335,11 @@ enum FlowVideoExporter {
         exporter.shouldOptimizeForNetworkUse = optimizeForWeb
         exporter.outputURL = destinationURL
         exporter.outputFileType = .mp4
+        if !mixInputParams.isEmpty {
+            let audioMix = AVMutableAudioMix()
+            audioMix.inputParameters = mixInputParams
+            exporter.audioMix = audioMix
+        }
 
         await withCheckedContinuation { cont in
             exporter.exportAsynchronously {
@@ -1247,6 +1531,7 @@ enum FlowProjectBundleExporter {
         webcamConfig: WebcamConfig,
         transcriptSegments: [TranscriptSegment],
         exportPreset: FlowExportPreset,
+        autoZoomSegments: [AutoZoomSegment] = [],
         destinationURL: URL,
         onProgress: @escaping @Sendable (Double, String) -> Void
     ) async throws -> URL {
@@ -1275,6 +1560,7 @@ enum FlowProjectBundleExporter {
                 maxWidth: exportPreset.mp4MaxWidth,
                 fps: exportPreset.mp4Fps,
                 bitrate: exportPreset.mp4Bitrate,
+                autoZoomSegments: autoZoomSegments,
                 destinationURL: screenURL
             ) { frac in
                 onProgress(frac * screenEnd, "Vídeo da tela")
@@ -1332,9 +1618,12 @@ enum FlowProjectBundleExporter {
             }
         }
 
-        // 4. Áudio narrado original (.m4a)
+        // 4. Áudio narrado original (.m4a) e áudio do sistema (.m4a)
         if let audioURL = session.audioURL, fm.fileExists(atPath: audioURL.path) {
             entries.append(FfiZipEntry(filename: "audio/narracao.m4a", filePath: audioURL.path))
+        }
+        if let sysAudioURL = session.systemAudioURL, fm.fileExists(atPath: sysAudioURL.path) {
+            entries.append(FfiZipEntry(filename: "audio/sistema.m4a", filePath: sysAudioURL.path))
         }
 
         // 5. Transcrição e roteiros (.srt, .txt, .md)

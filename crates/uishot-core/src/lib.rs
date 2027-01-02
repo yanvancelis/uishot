@@ -10,8 +10,9 @@ pub use models::{
     MOBILE_UA, OVERLAY_SELECTOR, PRINT_THEME_QUERY, THEME_STORAGE_KEY,
 };
 pub use presets::{
-    build_jobs, default_presets, find_preset, resolve_custom_viewport, OutputFormat, Preset,
-    PresetGroup, PrintScale, PrintTheme, ResolvedCustomViewport,
+    build_jobs, default_presets, default_purpose_presets, find_preset, find_purpose_preset,
+    resolve_custom_viewport, OutputFormat, Preset, PresetGroup, PrintScale, PrintTheme,
+    PurposePreset, ResolvedCustomViewport,
 };
 pub use routes::{
     normalize_route_url, parent_path_for, route_pattern, sort_routes_hierarchically,

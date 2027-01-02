@@ -77,6 +77,7 @@ struct FlowExportTabView: View {
     let nonRemovedSegments: [TimelineSegment]
     let keptSegments: [ClosedRange<TimeInterval>]
     var timelineSegments: [TimelineSegment] = []
+    var autoZoomSegments: [AutoZoomSegment] = []
     let trimRange: ClosedRange<TimeInterval>
     let removedSegmentsCount: Int
     let playbackSpeed: Double
@@ -86,6 +87,7 @@ struct FlowExportTabView: View {
     @Binding var targetSegmentId: UUID?
     @Binding var exportPreset: FlowExportPreset
     @Binding var includeAudio: Bool
+    @Binding var includeSystemAudio: Bool
     @Binding var includeSubtitles: Bool
     @Binding var webcamVisible: Bool
 
@@ -104,6 +106,7 @@ struct FlowExportTabView: View {
     @Namespace private var formatNamespace
 
     private var hasAudio: Bool { session.audioURL != nil }
+    private var hasSystemAudio: Bool { session.systemAudioURL != nil }
     private var hasWebcam: Bool { !session.cameraFrames.isEmpty }
     private var hasSubtitles: Bool { !subtitles.isEmpty }
 
@@ -303,6 +306,7 @@ struct FlowExportTabView: View {
                     loopRange: effectiveTrimRange,
                     activeSegments: effectiveKeptSegments,
                     timelineSegments: timelineSegments,
+                    autoZoomSegments: autoZoomSegments,
                     playbackSpeed: playbackSpeed,
                     loopPlayback: true,
                     playhead: $previewPlayhead,
@@ -716,6 +720,10 @@ struct FlowExportTabView: View {
             VStack(spacing: 8) {
                 if hasAudio && selectedFormat != .gif {
                     toggleRow("Áudio da narração", icon: "mic.fill", isOn: $includeAudio)
+                }
+
+                if hasSystemAudio && selectedFormat != .gif {
+                    toggleRow("Áudio do sistema", icon: "speaker.wave.2.fill", isOn: $includeSystemAudio)
                 }
 
                 if hasSubtitles && selectedFormat != .zip {

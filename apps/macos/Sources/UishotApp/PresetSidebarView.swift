@@ -25,6 +25,9 @@ struct PresetSidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    // Presets por finalidade
+                    PurposePresetSectionView(vm: vm)
+
                     // Escala
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 3) {
@@ -623,6 +626,9 @@ private struct RecordingSidebarContent: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    // Presets por finalidade (compacto)
+                    PurposePresetSectionView(vm: vm, compact: true)
+
                     // Qualidade da gravação (mesmo padrão visual da Escala)
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 3) {
@@ -822,6 +828,44 @@ private struct RecordingSidebarContent: View {
                             }
                             .controlSize(.small)
                             .padding(.horizontal, 8)
+                        }
+                    }
+
+                    // Áudio do sistema (ScreenCaptureKit, exclui o próprio uishot)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            HStack(spacing: 3) {
+                                Text("Áudio do sistema")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                InfoTooltipIcon(text: "Captura o som de outros aplicativos via ScreenCaptureKit (macOS 14+), excluindo automaticamente o áudio do próprio uishot.")
+                            }
+                            Spacer()
+                            Toggle(
+                                "",
+                                isOn: Binding(
+                                    get: { vm.isSystemAudioEnabled },
+                                    set: { vm.setSystemAudioEnabled($0) }
+                                )
+                            )
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                            .disabled(vm.isRecordingFlow)
+                        }
+                        .padding(.horizontal, 8)
+
+                        if vm.isSystemAudioEnabled && vm.captureChannel == .browser {
+                            Text("Disponível no modo Tela e Janela")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
+                        }
+                        if let warn = vm.systemAudioWarning {
+                            Text(warn)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 8)
                         }
                     }
 
@@ -1052,6 +1096,271 @@ private struct RecordingSidebarContent: View {
             isSelected: vm.previewPresetId == id,
             action: action
         )
+    }
+}
+
+private struct PurposePresetSectionView: View {
+    @Bindable var vm: StudioViewModel
+    var compact: Bool = false
+
+    @State private var showSavePopover = false
+    @State private var newNameDraft = ""
+    @State private var newDescDraft = ""
+    @State private var saveError: String?
+
+    @State private var renamingPreset: PurposePreset? = nil
+    @State private var renameDraft = ""
+    @State private var renameError: String?
+
+    var body: some View {
+        let activeId = vm.activePurposePreset?.id
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                Text("Finalidade")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                InfoTooltipIcon(text: "Aplica em um clique dispositivos, temas, escala, página inteira, formato e perfil de vídeo.")
+                Spacer()
+                Button {
+                    newNameDraft = ""
+                    newDescDraft = ""
+                    saveError = nil
+                    showSavePopover = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Salvar configuração atual como preset")
+                .popover(isPresented: $showSavePopover, arrowEdge: .trailing) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Salvar preset de finalidade")
+                            .font(.system(size: 12.5, weight: .semibold))
+
+                        TextField("Nome (ex: Sprint review)", text: $newNameDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                            .onSubmit { commitNewPreset() }
+
+                        TextField("Descrição (opcional)", text: $newDescDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                            .onSubmit { commitNewPreset() }
+
+                        if let saveError {
+                            Text(saveError)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.red)
+                        }
+
+                        HStack {
+                            Spacer()
+                            Button("Cancelar") {
+                                showSavePopover = false
+                            }
+                            .controlSize(.small)
+                            Button("Salvar") {
+                                commitNewPreset()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(newNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+                    .padding(12)
+                    .frame(width: 240)
+                }
+            }
+            .padding(.horizontal, 8)
+
+            VStack(spacing: 3) {
+                ForEach(vm.purposePresets) { preset in
+                    PurposePresetRow(
+                        preset: preset,
+                        isActive: activeId == preset.id,
+                        compact: compact,
+                        onApply: { vm.applyPurposePreset(preset) },
+                        onRename: preset.isBuiltIn ? nil : {
+                            renameDraft = preset.name
+                            renameError = nil
+                            renamingPreset = preset
+                        },
+                        onDelete: preset.isBuiltIn ? nil : {
+                            do {
+                                try vm.deleteCustomPurposePreset(id: preset.id)
+                            } catch {
+                                vm.errorMessage = error.localizedDescription
+                            }
+                        }
+                    )
+                }
+            }
+            .padding(.horizontal, 4)
+        }
+        .popover(
+            isPresented: Binding(
+                get: { renamingPreset != nil },
+                set: { if !$0 { renamingPreset = nil } }
+            ),
+            arrowEdge: .trailing
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Renomear preset")
+                    .font(.system(size: 12.5, weight: .semibold))
+
+                TextField("Novo nome", text: $renameDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .onSubmit { commitRename() }
+
+                if let renameError {
+                    Text(renameError)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.red)
+                }
+
+                HStack {
+                    Spacer()
+                    Button("Cancelar") {
+                        renamingPreset = nil
+                    }
+                    .controlSize(.small)
+                    Button("Salvar") {
+                        commitRename()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(12)
+            .frame(width: 220)
+        }
+    }
+
+    private func commitNewPreset() {
+        do {
+            _ = try vm.saveCurrentConfigAsPurposePreset(
+                name: newNameDraft,
+                description: newDescDraft
+            )
+            showSavePopover = false
+            saveError = nil
+        } catch {
+            saveError = error.localizedDescription
+        }
+    }
+
+    private func commitRename() {
+        guard let target = renamingPreset else { return }
+        do {
+            try vm.renameCustomPurposePreset(id: target.id, newName: renameDraft)
+            renamingPreset = nil
+            renameError = nil
+        } catch {
+            renameError = error.localizedDescription
+        }
+    }
+}
+
+private struct PurposePresetRow: View {
+    let preset: PurposePreset
+    let isActive: Bool
+    let compact: Bool
+    let onApply: () -> Void
+    let onRename: (() -> Void)?
+    let onDelete: (() -> Void)?
+
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: onApply) {
+                HStack(spacing: 7) {
+                    Image(systemName: preset.iconName)
+                        .font(.system(size: compact ? 11 : 11.5, weight: .medium))
+                        .foregroundStyle(isActive ? Color.white : Color.secondary)
+                        .frame(width: 18)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(preset.name)
+                            .font(.system(size: compact ? 11.5 : 12, weight: isActive ? .semibold : .medium))
+                            .foregroundStyle(isActive ? Color.white : Color.primary)
+                            .lineLimit(1)
+
+                        if !compact {
+                            Text(preset.summaryText)
+                                .font(.system(size: 10))
+                                .foregroundStyle(isActive ? Color.white.opacity(0.82) : Color.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+
+                    if isActive {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if let onRename, let onDelete {
+                Menu {
+                    Button("Renomear…", action: onRename)
+                    Divider()
+                    Button("Excluir", role: .destructive, action: onDelete)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(isActive ? Color.white.opacity(0.88) : Color.secondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .opacity(isHovered || isActive ? 1.0 : 0.45)
+                .help("Gerenciar preset")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, compact ? 5 : 6)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(
+                    isActive
+                        ? Color.uishotBrand
+                        : Color.primary.opacity(isHovered ? 0.08 : 0.04)
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(
+                    isActive ? Color.white.opacity(0.22) : Color.primary.opacity(0.07),
+                    lineWidth: 0.75
+                )
+        )
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .help("\(preset.description)\n\(preset.summaryText)")
+        .contextMenu {
+            Button("Aplicar", action: onApply)
+            if let onRename, let onDelete {
+                Divider()
+                Button("Renomear…", action: onRename)
+                Button("Excluir", role: .destructive, action: onDelete)
+            }
+        }
     }
 }
 

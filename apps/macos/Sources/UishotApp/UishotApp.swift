@@ -200,6 +200,15 @@ struct UishotApp: App {
                     }
                 }
 
+                Button {
+                    vm.setSystemAudioEnabled(!vm.isSystemAudioEnabled)
+                } label: {
+                    Label(
+                        "Gravar Áudio do Sistema (Desktop)",
+                        systemImage: vm.isSystemAudioEnabled ? "checkmark" : ""
+                    )
+                }
+
                 Menu("Câmera do Fluxo") {
                     Button {
                         vm.selectCamera(id: "")
@@ -260,6 +269,22 @@ struct UishotApp: App {
                 }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
                 .disabled(!vm.canSelectRegion && !vm.isRegionSelectionMode)
+
+                Divider()
+
+                Menu("Presets por Finalidade") {
+                    let activeId = vm.activePurposePreset?.id
+                    ForEach(vm.purposePresets) { preset in
+                        Button {
+                            vm.applyPurposePreset(preset)
+                        } label: {
+                            Label(
+                                preset.name,
+                                systemImage: activeId == preset.id ? "checkmark" : ""
+                            )
+                        }
+                    }
+                }
 
                 Divider()
 
