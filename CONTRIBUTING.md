@@ -52,13 +52,13 @@ Observações:
 
 ## Como publicar uma release
 
-O fluxo é: atualizar a versão, integrar em `main` e enviar a tag. O workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) gera o app, o DMG, o ZIP, a CLI e o `SHA256SUMS.txt` e publica a release no GitHub.
+O fluxo é: atualizar a versão e integrar em `main`. O workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) gera o app, o DMG, o ZIP, a CLI e o `SHA256SUMS.txt` e publica a release no GitHub.
 
 1. Atualize a versão em `Cargo.toml` (`[workspace.package]`), em `Cargo.lock` (crates `uishot-*`) e em `scripts/build-macos-app.sh` (`CFBundleShortVersionString`). Incremente também `CFBundleVersion`. Confira com `bash scripts/check-release-version.sh`.
 2. Abra o PR, espere o CI passar e faça o merge em `main`.
-3. No commit já em `main`, crie e envie a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. No merge em `main`, o workflow lê a versão do projeto. Se ainda não existir a tag `vX.Y.Z`, ele publica a release automaticamente e cria a tag no commit do merge. Se a tag já existir, nada é publicado.
 
-A tag precisa ser `vX.Y.Z` e coincidir com a versão dos arquivos; senão o workflow falha e nada é publicado. Também dá para disparar o mesmo workflow em **Actions → Release → Run workflow**, informando uma tag que já exista no remoto.
+A tag precisa ser `vX.Y.Z` e coincidir com a versão dos arquivos; senão o workflow falha e nada é publicado. O envio manual da tag (`git tag vX.Y.Z && git push origin vX.Y.Z`) continua funcionando. Também dá para disparar o mesmo workflow em **Actions → Release → Run workflow**, informando uma tag que já exista no remoto.
 
 Em PRs que alteram o empacotamento, o mesmo workflow roda em modo dry-run: gera os artefatos e os envia como artifacts da Action, sem criar release.
 

@@ -2,6 +2,7 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags:
       - "v*.*.*"
   workflow_dispatch:
@@ -45,6 +46,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       publish: ${{ steps.version.outputs.publish }}
+      skip: ${{ steps.version.outputs.skip }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -55,8 +57,22 @@ jobs:
         run: |
           set -euo pipefail
           PUBLISH=false
+          SKIP=false
           TAG=""
-          if [ "${{ github.event_name }}" = "push" ]; then
+          if [ "${{ github.event_name }}" = "push" ] && [ "${GITHUB_REF_TYPE}" = "branch" ]; then
+            VERSION="$(awk '
+              $0 == "[workspace.package]" { in_ws = 1; next }
+              in_ws && /^\[/ { in_ws = 0 }
+              in_ws && $1 == "version" { gsub(/"/, "", $3); print $3; exit }
+            ' Cargo.toml)"
+            if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION"; then
+              echo "A tag v$VERSION já existe; nada a publicar neste merge."
+              SKIP=true
+            else
+              TAG="v$VERSION"
+              PUBLISH=true
+            fi
+          elif [ "${{ github.event_name }}" = "push" ]; then
             TAG="${GITHUB_REF_NAME}"
             PUBLISH=true
           elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
@@ -83,11 +99,13 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG:-v$VERSION}" >> "$GITHUB_OUTPUT"
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+          echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
           echo "Versão $VERSION · tag ${TAG:-v$VERSION} · publicar=$PUBLISH"
 
   package:
     name: Testar e empacotar (macOS arm64)
     needs: verify
+    if: needs.verify.outputs.skip != 'true'
     runs-on: macos-26
     timeout-minutes: 120
     steps:
@@ -243,4 +261,5 @@ jobs:
             "release-assets/SHA256SUMS.txt" \
             --title "uishot ${TAG}" \
             --generate-notes \
-            --latest
+            --latest \
+            --target "$GITHUB_SHA"
