@@ -78,6 +78,24 @@ struct LoadedFlowTake: Sendable {
     let pointerConfig: PointerConfig
     let webcamConfig: WebcamConfig
     let exportPreset: FlowExportPreset
+    let autoZoomSegments: [AutoZoomSegment]
+    let autoZoomConfig: AutoZoomConfig
+
+    init(
+        session: RecordedFlowSession,
+        pointerConfig: PointerConfig,
+        webcamConfig: WebcamConfig,
+        exportPreset: FlowExportPreset,
+        autoZoomSegments: [AutoZoomSegment] = [],
+        autoZoomConfig: AutoZoomConfig = AutoZoomConfig()
+    ) {
+        self.session = session
+        self.pointerConfig = pointerConfig
+        self.webcamConfig = webcamConfig
+        self.exportPreset = exportPreset
+        self.autoZoomSegments = autoZoomSegments
+        self.autoZoomConfig = autoZoomConfig
+    }
 }
 
 private struct PersistedFlowProject: Codable, Sendable {
@@ -156,6 +174,8 @@ private struct PersistedFlowProject: Codable, Sendable {
     var pointerConfig: PointerConfig
     var webcamConfig: WebcamConfig
     var exportPreset: FlowExportPreset
+    var autoZoomSegments: [AutoZoomSegment]?
+    var autoZoomConfig: AutoZoomConfig?
     let pageFrames: [PageFrameDTO]
     let cameraFrames: [CameraFrameDTO]
     let cursorSamples: [CursorSampleDTO]
@@ -324,6 +344,8 @@ enum FlowProjectStore {
         pointerConfig: PointerConfig,
         webcamConfig: WebcamConfig,
         exportPreset: FlowExportPreset,
+        autoZoomSegments: [AutoZoomSegment]? = nil,
+        autoZoomConfig: AutoZoomConfig? = nil,
         in libraryDir: URL
     ) throws -> (summary: SavedFlowTake, folderURL: URL, persistedAudioURL: URL?) {
         let fm = FileManager.default
@@ -435,6 +457,8 @@ enum FlowProjectStore {
             pointerConfig: pointerConfig,
             webcamConfig: webcamConfig,
             exportPreset: exportPreset,
+            autoZoomSegments: autoZoomSegments,
+            autoZoomConfig: autoZoomConfig,
             pageFrames: frameDTOs,
             cameraFrames: camDTOs,
             cursorSamples: session.cursorSamples.map {
@@ -465,7 +489,9 @@ enum FlowProjectStore {
         transcript: [TranscriptSegment],
         pointerConfig: PointerConfig,
         webcamConfig: WebcamConfig,
-        exportPreset: FlowExportPreset
+        exportPreset: FlowExportPreset,
+        autoZoomSegments: [AutoZoomSegment]? = nil,
+        autoZoomConfig: AutoZoomConfig? = nil
     ) throws -> (summary: SavedFlowTake, newFolderURL: URL, newAudioURL: URL?) {
         let fm = FileManager.default
         let manifestURL = folderURL.appendingPathComponent(manifestFilename)
@@ -488,6 +514,12 @@ enum FlowProjectStore {
         project.pointerConfig = pointerConfig
         project.webcamConfig = webcamConfig
         project.exportPreset = exportPreset
+        if let autoZoomSegments {
+            project.autoZoomSegments = autoZoomSegments
+        }
+        if let autoZoomConfig {
+            project.autoZoomConfig = autoZoomConfig
+        }
 
         var updatedSteps: [PersistedFlowProject.StepDTO] = []
         var usedStepPaths: Set<String> = []
@@ -680,7 +712,9 @@ enum FlowProjectStore {
             session: session,
             pointerConfig: project.pointerConfig,
             webcamConfig: project.webcamConfig,
-            exportPreset: project.exportPreset
+            exportPreset: project.exportPreset,
+            autoZoomSegments: project.autoZoomSegments ?? [],
+            autoZoomConfig: project.autoZoomConfig ?? AutoZoomConfig()
         )
     }
 

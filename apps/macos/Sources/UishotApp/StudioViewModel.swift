@@ -351,6 +351,8 @@ final class StudioViewModel {
     var isCopyingTakeMedia: Bool = false
     var clipboardFeedback: String?
     var activeFlowExportPreset: FlowExportPreset = .retina
+    var activeAutoZoomSegments: [AutoZoomSegment] = []
+    var activeAutoZoomConfig: AutoZoomConfig = AutoZoomConfig()
     var customPurposePresets: [PurposePreset] = []
 
     var purposePresets: [PurposePreset] {
@@ -1857,6 +1859,8 @@ final class StudioViewModel {
                     steps: steps
                 )
                 self.lastRecordedFlow = session
+                self.activeAutoZoomSegments = []
+                self.activeAutoZoomConfig = AutoZoomConfig()
                 self.showFlowReviewSheet = true
                 self.autoSaveNewRecording(session)
             }
@@ -1881,6 +1885,8 @@ final class StudioViewModel {
                 steps: steps
             )
             lastRecordedFlow = session
+            activeAutoZoomSegments = []
+            activeAutoZoomConfig = AutoZoomConfig()
             showFlowReviewSheet = true
             autoSaveNewRecording(session)
         }
@@ -2139,7 +2145,9 @@ final class StudioViewModel {
         name: String,
         steps: [RecordedFlowStep],
         transcript: [TranscriptSegment],
-        exportPreset: FlowExportPreset
+        exportPreset: FlowExportPreset,
+        autoZoomSegments: [AutoZoomSegment]? = nil,
+        autoZoomConfig: AutoZoomConfig? = nil
     ) {
         guard var current = lastRecordedFlow else { return }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2150,11 +2158,19 @@ final class StudioViewModel {
         current.transcript = transcript
         lastRecordedFlow = current
         activeFlowExportPreset = exportPreset
+        if let autoZoomSegments {
+            activeAutoZoomSegments = autoZoomSegments
+        }
+        if let autoZoomConfig {
+            activeAutoZoomConfig = autoZoomConfig
+        }
 
         guard let folderURL = current.projectFolderURL else { return }
         let finalName = current.name
         let ptrConfig = pointerConfig
         let camConfig = webcamConfig
+        let savedZooms = activeAutoZoomSegments
+        let savedZoomCfg = activeAutoZoomConfig
 
         Task.detached { [weak self] in
             guard let result = try? FlowProjectStore.updateTakeMetadata(
@@ -2164,7 +2180,9 @@ final class StudioViewModel {
                 transcript: transcript,
                 pointerConfig: ptrConfig,
                 webcamConfig: camConfig,
-                exportPreset: exportPreset
+                exportPreset: exportPreset,
+                autoZoomSegments: savedZooms,
+                autoZoomConfig: savedZoomCfg
             ) else { return }
             await MainActor.run { [weak self] in
                 guard let self else { return }
@@ -2359,6 +2377,8 @@ final class StudioViewModel {
                     self.pointerConfig = loaded.pointerConfig
                     self.webcamConfig = loaded.webcamConfig
                     self.activeFlowExportPreset = loaded.exportPreset
+                    self.activeAutoZoomSegments = loaded.autoZoomSegments
+                    self.activeAutoZoomConfig = loaded.autoZoomConfig
                     self.lastRecordedFlow = loaded.session
                     self.showFlowReviewSheet = true
                     self.syncCameraPreviewState()
@@ -2462,6 +2482,7 @@ final class StudioViewModel {
                         includeSubtitles: !loaded.session.transcript.isEmpty,
                         maxWidth: FlowExportPreset.web.gifMaxWidth,
                         fps: FlowExportPreset.web.gifFps,
+                        autoZoomSegments: loaded.autoZoomSegments,
                         destinationURL: outURL,
                         onProgress: { _ in }
                     )
@@ -2482,6 +2503,7 @@ final class StudioViewModel {
                         maxWidth: maxW,
                         fps: loaded.exportPreset.mp4Fps,
                         bitrate: min(loaded.exportPreset.mp4Bitrate, 3_200_000),
+                        autoZoomSegments: loaded.autoZoomSegments,
                         destinationURL: outURL,
                         onProgress: { _ in }
                     )
@@ -4362,6 +4384,8 @@ final class StudioViewModel {
                 steps: steps
             )
             self.lastRecordedFlow = session
+            self.activeAutoZoomSegments = []
+            self.activeAutoZoomConfig = AutoZoomConfig()
             if !frames.isEmpty {
                 self.showFlowReviewSheet = true
                 self.autoSaveNewRecording(session)

@@ -403,6 +403,10 @@ struct FlowReviewSheet: View {
     @State private var lastVisiblePointerStyle: PointerStyle = .agent
     @State private var timelineAssetsTask: Task<Void, Never>?
     @State private var cutInspectorCategory: CutInspectorCategory = .pointer
+    @State private var autoZoomSegments: [AutoZoomSegment] = []
+    @State private var autoZoomConfig = AutoZoomConfig()
+    @State private var selectedAutoZoomId: UUID? = nil
+    @State private var editingAutoZoomId: UUID? = nil
     @Namespace private var cutCategoryNamespace
 
     private enum PreviewSelection: Hashable {
@@ -423,6 +427,7 @@ struct FlowReviewSheet: View {
         let trimEnd: TimeInterval
         let segments: [TimelineSegment]
         let playbackSpeed: Double
+        let autoZoomSegments: [AutoZoomSegment]
     }
 
     private let playbackSpeedOptions: [Double] = [0.5, 1.0, 1.25, 1.5, 2.0]
@@ -602,7 +607,9 @@ struct FlowReviewSheet: View {
                 name: header.sessionNameDraft,
                 steps: stepsDraft,
                 transcript: transcriptSegments,
-                exportPreset: exportPreset
+                exportPreset: exportPreset,
+                autoZoomSegments: autoZoomSegments,
+                autoZoomConfig: autoZoomConfig
             )
             syncHeaderMeta()
         }
@@ -681,7 +688,9 @@ struct FlowReviewSheet: View {
                 name: header.sessionNameDraft,
                 steps: stepsDraft,
                 transcript: transcriptSegments,
-                exportPreset: exportPreset
+                exportPreset: exportPreset,
+                autoZoomSegments: autoZoomSegments,
+                autoZoomConfig: autoZoomConfig
             )
         }
         stopStepsPlayback()
@@ -749,6 +758,22 @@ struct FlowReviewSheet: View {
         webcamThumbs = []
         cutFeedbackText = nil
         cutInspectorCategory = .pointer
+        autoZoomConfig = vm.activeAutoZoomConfig
+        selectedAutoZoomId = nil
+        editingAutoZoomId = nil
+        if !vm.activeAutoZoomSegments.isEmpty {
+            autoZoomSegments = vm.activeAutoZoomSegments
+        } else if let session = vm.lastRecordedFlow, !session.clickEvents.isEmpty {
+            autoZoomSegments = AutoZoomGenerator.generate(
+                clicks: session.clickEvents,
+                cssSize: session.cssSize,
+                duration: max(0.3, session.duration),
+                config: autoZoomConfig,
+                acceptedByDefault: false
+            )
+        } else {
+            autoZoomSegments = []
+        }
         wireHeaderActions()
         syncHeaderMeta()
 
@@ -1147,6 +1172,8 @@ struct FlowReviewSheet: View {
                     isWebcamVisible: vm.webcamConfig.isVisible,
                     isAudioEnabled: includeAudioInExport,
                     steps: stepsDraft,
+                    autoZoomSegments: autoZoomSegments,
+                    selectedAutoZoomId: selectedAutoZoomId,
                     onTogglePointer: togglePointerTrack,
                     onToggleWebcam: toggleWebcamTrack,
                     onToggleAudio: toggleAudioTrack,
@@ -1155,6 +1182,22 @@ struct FlowReviewSheet: View {
                     },
                     onToggleSegmentRemoved: { segId in
                         toggleSegmentRemoved(id: segId)
+                    },
+                    onSelectAutoZoom: { zoomId in
+                        selectedAutoZoomId = zoomId
+                        if let z = autoZoomSegments.first(where: { $0.id == zoomId }) {
+                            playhead = (z.start + z.end) * 0.5
+                            audioPlayer?.currentTime = min(max(0, playhead), audioPlayer?.duration ?? 0)
+                        }
+                    },
+                    onToggleAcceptAutoZoom: { zoomId in
+                        toggleAutoZoomAccepted(id: zoomId)
+                    },
+                    onEditAutoZoom: { zoomId in
+                        beginEditingAutoZoom(id: zoomId)
+                    },
+                    onDeleteAutoZoom: { zoomId in
+                        removeAutoZoomSegment(id: zoomId)
                     },
                     onScrubStart: {
                         isPlaying = false
@@ -1535,7 +1578,8 @@ struct FlowReviewSheet: View {
             trimStart: trimStart,
             trimEnd: trimEnd,
             segments: segments,
-            playbackSpeed: playbackSpeed
+            playbackSpeed: playbackSpeed,
+            autoZoomSegments: autoZoomSegments
         )
         undoStack.append(snap)
         if undoStack.count > 40 {
@@ -1550,13 +1594,19 @@ struct FlowReviewSheet: View {
             trimStart: trimStart,
             trimEnd: trimEnd,
             segments: segments,
-            playbackSpeed: playbackSpeed
+            playbackSpeed: playbackSpeed,
+            autoZoomSegments: autoZoomSegments
         )
         redoStack.append(current)
         trimStart = prev.trimStart
         trimEnd = prev.trimEnd
         segments = prev.segments
         playbackSpeed = prev.playbackSpeed
+        autoZoomSegments = prev.autoZoomSegments
+        if let editId = editingAutoZoomId, !autoZoomSegments.contains(where: { $0.id == editId }) {
+            editingAutoZoomId = nil
+            activeViewerTool = .none
+        }
         applyAudioSpeed()
         syncHeaderMeta()
         showCutFeedback("Desfeito")
@@ -1568,16 +1618,88 @@ struct FlowReviewSheet: View {
             trimStart: trimStart,
             trimEnd: trimEnd,
             segments: segments,
-            playbackSpeed: playbackSpeed
+            playbackSpeed: playbackSpeed,
+            autoZoomSegments: autoZoomSegments
         )
         undoStack.append(current)
         trimStart = next.trimStart
         trimEnd = next.trimEnd
         segments = next.segments
         playbackSpeed = next.playbackSpeed
+        autoZoomSegments = next.autoZoomSegments
         applyAudioSpeed()
         syncHeaderMeta()
         showCutFeedback("Refeito")
+    }
+
+    private func regenerateAutoZoomSuggestions() {
+        guard let session = flowSession, !session.clickEvents.isEmpty else {
+            showCutFeedback("Nenhum clique registrado neste vídeo")
+            return
+        }
+        pushUndoSnapshot()
+        autoZoomSegments = AutoZoomGenerator.generate(
+            clicks: session.clickEvents,
+            cssSize: session.cssSize,
+            duration: fullDuration,
+            config: autoZoomConfig,
+            acceptedByDefault: false
+        )
+        selectedAutoZoomId = autoZoomSegments.first?.id
+        editingAutoZoomId = nil
+        showCutFeedback("\(autoZoomSegments.count) \(autoZoomSegments.count == 1 ? "sugestão gerada" : "sugestões geradas")")
+    }
+
+    private func acceptAllAutoZoomSuggestions() {
+        guard autoZoomSegments.contains(where: { !$0.isAccepted }) else { return }
+        pushUndoSnapshot()
+        for idx in autoZoomSegments.indices {
+            autoZoomSegments[idx].isAccepted = true
+        }
+        showCutFeedback("Zooms automáticos ativados")
+    }
+
+    private func toggleAutoZoomAccepted(id: UUID) {
+        guard let idx = autoZoomSegments.firstIndex(where: { $0.id == id }) else { return }
+        pushUndoSnapshot()
+        autoZoomSegments[idx].isAccepted.toggle()
+        selectedAutoZoomId = id
+        showCutFeedback(autoZoomSegments[idx].isAccepted ? "Zoom ativado" : "Zoom desativado")
+    }
+
+    private func beginEditingAutoZoom(id: UUID) {
+        guard let idx = autoZoomSegments.firstIndex(where: { $0.id == id }) else { return }
+        selectedAutoZoomId = id
+        editingAutoZoomId = id
+        autoZoomSegments[idx].isAccepted = true
+        isPlaying = false
+        audioPlayer?.pause()
+        let mid = (autoZoomSegments[idx].start + autoZoomSegments[idx].end) * 0.5
+        playhead = mid
+        audioPlayer?.currentTime = min(max(0, mid), audioPlayer?.duration ?? 0)
+        activeViewerTool = .zoom
+    }
+
+    private func removeAutoZoomSegment(id: UUID) {
+        guard autoZoomSegments.contains(where: { $0.id == id }) else { return }
+        pushUndoSnapshot()
+        autoZoomSegments.removeAll { $0.id == id }
+        if selectedAutoZoomId == id { selectedAutoZoomId = nil }
+        if editingAutoZoomId == id {
+            editingAutoZoomId = nil
+            if activeViewerTool == .zoom { activeViewerTool = .none }
+        }
+        showCutFeedback("Zoom removido")
+    }
+
+    private func clearAllAutoZoomSegments() {
+        guard !autoZoomSegments.isEmpty else { return }
+        pushUndoSnapshot()
+        autoZoomSegments.removeAll()
+        selectedAutoZoomId = nil
+        editingAutoZoomId = nil
+        if activeViewerTool == .zoom { activeViewerTool = .none }
+        showCutFeedback("Zooms automáticos removidos")
     }
 
     private func applyAudioSpeed() {
@@ -2018,6 +2140,7 @@ struct FlowReviewSheet: View {
                             loopRange: activeTrimRange,
                             activeSegments: activeKeptSegments,
                             timelineSegments: segments,
+                            autoZoomSegments: autoZoomSegments,
                             suppressCropPreview: activeViewerTool == .crop,
                             playbackSpeed: playbackSpeed,
                             loopPlayback: loopPlayback,
@@ -2036,6 +2159,10 @@ struct FlowReviewSheet: View {
                         .frame(width: geo.size.width, height: geo.size.height)
 
                         if let segIdx = activeSegmentIndex, segments.indices.contains(segIdx) {
+                            let activeAutoZoomIdx = editingAutoZoomId.flatMap { editId in
+                                autoZoomSegments.firstIndex(where: { $0.id == editId })
+                            }
+
                             if activeViewerTool == .crop {
                                 ViewerCropOverlay(
                                     frameRect: videoRect,
@@ -2044,13 +2171,35 @@ struct FlowReviewSheet: View {
                                     onDragBegin: { pushUndoSnapshot() }
                                 )
                             } else if activeViewerTool == .zoom {
-                                ViewerZoomOverlay(
-                                    frameRect: videoRect,
-                                    zoomScale: $segments[segIdx].zoomScale,
-                                    focusX: $segments[segIdx].zoomFocusX,
-                                    focusY: $segments[segIdx].zoomFocusY,
-                                    onDragBegin: { pushUndoSnapshot() }
-                                )
+                                if let zIdx = activeAutoZoomIdx {
+                                    ViewerZoomOverlay(
+                                        frameRect: videoRect,
+                                        zoomScale: $autoZoomSegments[zIdx].zoomScale,
+                                        focusX: Binding(
+                                            get: { autoZoomSegments[zIdx].focusX },
+                                            set: {
+                                                autoZoomSegments[zIdx].focusX = $0
+                                                autoZoomSegments[zIdx].waypoints = []
+                                            }
+                                        ),
+                                        focusY: Binding(
+                                            get: { autoZoomSegments[zIdx].focusY },
+                                            set: {
+                                                autoZoomSegments[zIdx].focusY = $0
+                                                autoZoomSegments[zIdx].waypoints = []
+                                            }
+                                        ),
+                                        onDragBegin: { pushUndoSnapshot() }
+                                    )
+                                } else {
+                                    ViewerZoomOverlay(
+                                        frameRect: videoRect,
+                                        zoomScale: $segments[segIdx].zoomScale,
+                                        focusX: $segments[segIdx].zoomFocusX,
+                                        focusY: $segments[segIdx].zoomFocusY,
+                                        onDragBegin: { pushUndoSnapshot() }
+                                    )
+                                }
                             }
 
                             VStack {
@@ -2076,24 +2225,46 @@ struct FlowReviewSheet: View {
                                     )
                                     .padding(.bottom, 10)
                                 } else if activeViewerTool == .zoom {
-                                    ViewerZoomToolbar(
-                                        zoomScale: $segments[segIdx].zoomScale,
-                                        onSelectPreset: { val in
-                                            pushUndoSnapshot()
-                                            segments[segIdx].zoomScale = val
-                                            syncHeaderMeta()
-                                        },
-                                        onCenter: {
-                                            pushUndoSnapshot()
-                                            segments[segIdx].zoomFocusX = 0.5
-                                            segments[segIdx].zoomFocusY = 0.5
-                                        },
-                                        onDone: {
-                                            activeViewerTool = .none
-                                            syncHeaderMeta()
-                                        }
-                                    )
-                                    .padding(.bottom, 10)
+                                    if let zIdx = activeAutoZoomIdx {
+                                        ViewerZoomToolbar(
+                                            zoomScale: $autoZoomSegments[zIdx].zoomScale,
+                                            onSelectPreset: { val in
+                                                pushUndoSnapshot()
+                                                autoZoomSegments[zIdx].zoomScale = val
+                                                autoZoomSegments[zIdx].isAccepted = val > 1.01
+                                            },
+                                            onCenter: {
+                                                pushUndoSnapshot()
+                                                autoZoomSegments[zIdx].focusX = 0.5
+                                                autoZoomSegments[zIdx].focusY = 0.5
+                                                autoZoomSegments[zIdx].waypoints = []
+                                            },
+                                            onDone: {
+                                                activeViewerTool = .none
+                                                editingAutoZoomId = nil
+                                            }
+                                        )
+                                        .padding(.bottom, 10)
+                                    } else {
+                                        ViewerZoomToolbar(
+                                            zoomScale: $segments[segIdx].zoomScale,
+                                            onSelectPreset: { val in
+                                                pushUndoSnapshot()
+                                                segments[segIdx].zoomScale = val
+                                                syncHeaderMeta()
+                                            },
+                                            onCenter: {
+                                                pushUndoSnapshot()
+                                                segments[segIdx].zoomFocusX = 0.5
+                                                segments[segIdx].zoomFocusY = 0.5
+                                            },
+                                            onDone: {
+                                                activeViewerTool = .none
+                                                syncHeaderMeta()
+                                            }
+                                        )
+                                        .padding(.bottom, 10)
+                                    }
                                 } else if activeViewerTool == .caption {
                                     ViewerCaptionToolbar(
                                         captionText: $segments[segIdx].captionText,
@@ -2429,6 +2600,198 @@ struct FlowReviewSheet: View {
                     .controlSize(.small)
                     .font(.system(size: 12))
                     .foregroundStyle(Color.uishotInk)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Suavização do cursor")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color.uishotInkSecondary)
+
+                    SidebarSegmentedControl(
+                        options: CursorSmoothingStrength.allCases,
+                        selection: $vm.pointerConfig.cursorSmoothing,
+                        label: { $0.shortLabel },
+                        fontSize: 11.5
+                    )
+
+                    Text("Remove tremores usando mola criticamente amortecida sem rebote.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.uishotInkSecondary)
+                }
+            }
+
+            inspectorHairline
+
+            autoZoomInspectorSection
+        }
+    }
+
+    private var autoZoomInspectorSection: some View {
+        let clickCount = flowSession?.clickEvents.count ?? 0
+        let hasPending = autoZoomSegments.contains(where: { !$0.isAccepted })
+        let zoomLevelOptions: [Double] = [1.4, 1.6, 1.8, 2.0, 2.5]
+        let mergeWindowOptions: [Double] = [0.8, 1.6, 2.5]
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Zoom automático (cliques)")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.uishotInkSecondary)
+                Spacer()
+                Text("\(clickCount) \(clickCount == 1 ? "clique" : "cliques")")
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Color.uishotInkMuted)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Nível padrão")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.uishotInkMuted)
+                HStack(spacing: 4) {
+                    ForEach(zoomLevelOptions, id: \.self) { level in
+                        let isSelected = abs(autoZoomConfig.zoomScale - level) < 0.05
+                        Button(String(format: "%.1fx", level)) {
+                            autoZoomConfig.zoomScale = level
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium).monospacedDigit())
+                        .foregroundStyle(isSelected ? .white : Color.uishotInkSecondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isSelected ? Color.uishotBrand : Color.uishotSubtleFill)
+                        )
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Agrupar cliques próximos")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.uishotInkMuted)
+                HStack(spacing: 4) {
+                    ForEach(mergeWindowOptions, id: \.self) { window in
+                        let isSelected = abs(autoZoomConfig.mergeWindow - window) < 0.05
+                        Button(String(format: "%.1fs", window)) {
+                            autoZoomConfig.mergeWindow = window
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium).monospacedDigit())
+                        .foregroundStyle(isSelected ? .white : Color.uishotInkSecondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isSelected ? Color.uishotBrand : Color.uishotSubtleFill)
+                        )
+                    }
+                }
+            }
+
+            HStack(spacing: 6) {
+                FlowDockCapsuleButton(
+                    title: autoZoomSegments.isEmpty ? "Gerar dos cliques" : "Regerar",
+                    systemImage: "sparkles",
+                    isProminent: autoZoomSegments.isEmpty,
+                    isDisabled: clickCount == 0
+                ) {
+                    regenerateAutoZoomSuggestions()
+                }
+
+                if hasPending {
+                    FlowDockCapsuleButton(
+                        title: "Aceitar todos",
+                        systemImage: "checkmark",
+                        isProminent: true
+                    ) {
+                        acceptAllAutoZoomSuggestions()
+                    }
+                }
+
+                if !autoZoomSegments.isEmpty {
+                    Button {
+                        clearAllAutoZoomSegments()
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.uishotInkSecondary)
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(Color.uishotSubtleFill))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Limpar todos os zooms automáticos")
+                }
+            }
+
+            if !autoZoomSegments.isEmpty {
+                VStack(spacing: 5) {
+                    ForEach(autoZoomSegments) { seg in
+                        let isSelected = selectedAutoZoomId == seg.id
+                        HStack(spacing: 7) {
+                            Button {
+                                toggleAutoZoomAccepted(id: seg.id)
+                            } label: {
+                                Image(systemName: seg.isAccepted ? "checkmark.circle.fill" : "circle.dashed")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(seg.isAccepted ? Color.blue : Color.uishotInkMuted)
+                            }
+                            .buttonStyle(.plain)
+                            .help(seg.isAccepted ? "Desativar zoom" : "Aceitar sugestão de zoom")
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("\(FlowExporter.formatTimecode(seg.start)) → \(FlowExporter.formatTimecode(seg.end))")
+                                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(Color.uishotInk)
+                                Text("\(String(format: "%.1fx", seg.zoomScale)) · \(seg.clickCount) \(seg.clickCount == 1 ? "clique" : "cliques") · \(seg.isAccepted ? "Ativo" : "Sugestão")")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(seg.isAccepted ? Color.blue : Color.uishotInkSecondary)
+                            }
+
+                            Spacer(minLength: 4)
+
+                            Button {
+                                beginEditingAutoZoom(id: seg.id)
+                            } label: {
+                                Image(systemName: "scope")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color.uishotInk)
+                                    .frame(width: 22, height: 22)
+                                    .background(Circle().fill(Color.uishotSubtleFill))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Editar nível e ponto focal no viewer")
+
+                            Button {
+                                removeAutoZoomSegment(id: seg.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(Color.uishotInkSecondary)
+                                    .frame(width: 22, height: 22)
+                                    .background(Circle().fill(Color.uishotSubtleFill))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Remover este zoom")
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(isSelected ? Color.blue.opacity(0.18) : Color.uishotCardFill)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(
+                                    seg.isAccepted ? Color.blue.opacity(0.45) : Color.uishotBorder,
+                                    style: StrokeStyle(lineWidth: 0.75, dash: seg.isAccepted ? [] : [4, 3])
+                                )
+                        )
+                    }
+                }
+            } else if clickCount == 0 {
+                Text("Nenhum clique gravado neste vídeo. Você ainda pode usar o zoom manual direto no viewer.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.uishotInkSecondary)
             }
         }
     }
@@ -2990,6 +3353,7 @@ struct FlowReviewSheet: View {
         let presetId = session.presetId
         let theme = session.theme
         let scaleVal = vm.scale
+        let autoZoomSnapshot = autoZoomSegments
 
         Task.detached {
             do {
@@ -3001,6 +3365,7 @@ struct FlowReviewSheet: View {
                     subtitles: subs,
                     includeSubtitles: burnSubs,
                     segment: activeSeg,
+                    autoZoomSegments: autoZoomSnapshot,
                     outputURL: outURL,
                     thumbURL: thumbURL
                 )
@@ -3683,6 +4048,7 @@ struct FlowReviewSheet: View {
                 loopRange: range,
                 activeSegments: kept,
                 timelineSegments: segments,
+                autoZoomSegments: autoZoomSegments,
                 playbackSpeed: playbackSpeed,
                 loopPlayback: true,
                 playhead: $playhead,
@@ -3850,6 +4216,7 @@ struct FlowReviewSheet: View {
                     nonRemovedSegments: nonRemovedSegments,
                     keptSegments: activeKeptSegments,
                     timelineSegments: segments,
+                    autoZoomSegments: autoZoomSegments,
                     trimRange: activeTrimRange,
                     removedSegmentsCount: removedSegmentsCount,
                     playbackSpeed: playbackSpeed,
@@ -4071,6 +4438,7 @@ struct FlowReviewSheet: View {
         let burnSubs = includeSubtitlesInExport && !subs.isEmpty
         let maxW = options?.customMaxWidth.map { min($0, 1440) } ?? exportPreset.gifMaxWidth
         let fps = options?.customFps.map { min($0, 24) } ?? exportPreset.gifFps
+        let autoZoomSnapshot = autoZoomSegments
         header.isExportingMedia = true
         header.exportStatusLabel = "GIF"
         header.exportProgress = 0
@@ -4090,6 +4458,7 @@ struct FlowReviewSheet: View {
                     trimRange: trimRange,
                     keptSegments: keptSegments,
                     timelineSegments: timelineSegments,
+                    autoZoomSegments: autoZoomSnapshot,
                     playbackSpeed: playbackSpeed,
                     destinationURL: destURL
                 ) { frac in
@@ -4148,6 +4517,7 @@ struct FlowReviewSheet: View {
         let subs = transcriptSegments
         let burnSubs = includeSubtitlesInExport && !subs.isEmpty
         let withAudio = includeAudioInExport && session.audioURL != nil
+        let autoZoomSnapshot = autoZoomSegments
         let maxW = options?.customMaxWidth ?? exportPreset.mp4MaxWidth
         let fps = options?.customFps ?? exportPreset.mp4Fps
         let bitrate = exportPreset.mp4Bitrate
@@ -4176,6 +4546,7 @@ struct FlowReviewSheet: View {
                     trimRange: trimRange,
                     keptSegments: keptSegments,
                     timelineSegments: timelineSegments,
+                    autoZoomSegments: autoZoomSnapshot,
                     playbackSpeed: playbackSpeed,
                     destinationURL: destURL
                 ) { frac in
@@ -4220,7 +4591,9 @@ struct FlowReviewSheet: View {
             name: header.sessionNameDraft,
             steps: stepsDraft,
             transcript: transcriptSegments,
-            exportPreset: exportPreset
+            exportPreset: exportPreset,
+            autoZoomSegments: autoZoomSegments,
+            autoZoomConfig: autoZoomConfig
         )
 
         let targetSession = vm.targetSessionForFlow(session)
@@ -4264,6 +4637,7 @@ struct FlowReviewSheet: View {
         let fallbackJpeg = (normalized.first.flatMap { session.pageFrame(at: $0.lowerBound)?.jpegData }) ?? session.pageFrames.first?.jpegData
         let targetSessionId = targetSession.id
         let clipDuration = FlowTimelineMapper.totalOutputDuration(segments: normalized, speed: playbackSpeed)
+        let autoZoomSnapshot = autoZoomSegments
 
         exportError = nil
         savedSessionMedia = nil
@@ -4291,6 +4665,7 @@ struct FlowReviewSheet: View {
                         trimRange: trimRange,
                         keptSegments: keptSegments,
                         timelineSegments: timelineSegments,
+                        autoZoomSegments: autoZoomSnapshot,
                         playbackSpeed: playbackSpeed,
                         destinationURL: destURL
                     ) { frac in
@@ -4314,6 +4689,7 @@ struct FlowReviewSheet: View {
                         trimRange: trimRange,
                         keptSegments: keptSegments,
                         timelineSegments: timelineSegments,
+                        autoZoomSegments: autoZoomSnapshot,
                         playbackSpeed: playbackSpeed,
                         destinationURL: destURL
                     ) { frac in
@@ -4388,6 +4764,7 @@ struct FlowReviewSheet: View {
         let camConfig = vm.webcamConfig
         let subs = transcriptSegments
         let preset = exportPreset
+        let autoZoomSnapshot = autoZoomSegments
 
         header.isExportingBundle = true
         header.bundleProgress = 0
@@ -4406,6 +4783,7 @@ struct FlowReviewSheet: View {
                     webcamConfig: camConfig,
                     transcriptSegments: subs,
                     exportPreset: preset,
+                    autoZoomSegments: autoZoomSnapshot,
                     destinationURL: destURL
                 ) { frac, phase in
                     Task { @MainActor in
@@ -4451,6 +4829,7 @@ struct FlowReviewSheet: View {
         let trimRange = activeHeaderTrimRange
         let keptSegments = activeHeaderKeptSegments
         let timelineSegments = activeHeaderTimelineSegments
+        let autoZoomSnapshot = autoZoomSegments
         let speed = activeHeaderSpeed
 
         guard let session = sessionOpt, !session.pageFrames.isEmpty else { return }
@@ -4474,6 +4853,7 @@ struct FlowReviewSheet: View {
                     trimRange: trimRange,
                     keptSegments: keptSegments,
                     timelineSegments: timelineSegments,
+                    autoZoomSegments: autoZoomSnapshot,
                     playbackSpeed: speed,
                     destinationURL: tempVideoURL
                 ) { frac in
@@ -4562,6 +4942,7 @@ struct FlowReviewSheet: View {
         let mp4Fps = options?.customFps ?? preset.mp4Fps
         let codec = options?.codec ?? .h264
         let optimizeWeb = options?.optimizeForWeb ?? preset.defaultOptimizeForWeb
+        let autoZoomSnapshot = autoZoomSegments
 
         Task.detached {
             do {
@@ -4582,6 +4963,7 @@ struct FlowReviewSheet: View {
                         trimRange: trimRange,
                         keptSegments: keptSegments,
                         timelineSegments: timelineSegments,
+                        autoZoomSegments: autoZoomSnapshot,
                         playbackSpeed: playbackSpeed,
                         destinationURL: outURL
                     ) { frac in
@@ -4612,6 +4994,7 @@ struct FlowReviewSheet: View {
                         trimRange: trimRange,
                         keptSegments: keptSegments,
                         timelineSegments: timelineSegments,
+                        autoZoomSegments: autoZoomSnapshot,
                         playbackSpeed: playbackSpeed,
                         destinationURL: outURL
                     ) { frac in
@@ -5071,6 +5454,7 @@ struct FlowGifPlayerView: View {
     var loopRange: ClosedRange<TimeInterval>? = nil
     var activeSegments: [ClosedRange<TimeInterval>] = []
     var timelineSegments: [TimelineSegment] = []
+    var autoZoomSegments: [AutoZoomSegment] = []
     var suppressCropPreview: Bool = false
     var playbackSpeed: Double = 1.0
     var loopPlayback: Bool = true
@@ -5089,6 +5473,7 @@ struct FlowGifPlayerView: View {
             subtitles: subtitles,
             showSubtitles: showSubtitles,
             timelineSegments: timelineSegments,
+            autoZoomSegments: autoZoomSegments,
             suppressCropPreview: suppressCropPreview,
             timestamp: playhead
         )
@@ -5171,11 +5556,17 @@ private struct CutTimelineView: View {
     let isWebcamVisible: Bool
     let isAudioEnabled: Bool
     let steps: [RecordedFlowStep]
+    var autoZoomSegments: [AutoZoomSegment] = []
+    var selectedAutoZoomId: UUID? = nil
     let onTogglePointer: () -> Void
     let onToggleWebcam: () -> Void
     let onToggleAudio: () -> Void
     var onSelectSegment: (UUID) -> Void = { _ in }
     var onToggleSegmentRemoved: (UUID) -> Void = { _ in }
+    var onSelectAutoZoom: (UUID) -> Void = { _ in }
+    var onToggleAcceptAutoZoom: (UUID) -> Void = { _ in }
+    var onEditAutoZoom: (UUID) -> Void = { _ in }
+    var onDeleteAutoZoom: (UUID) -> Void = { _ in }
     let onScrubStart: () -> Void
     let onScrubEnd: (TimeInterval) -> Void
 
@@ -5186,14 +5577,23 @@ private struct CutTimelineView: View {
     private let headerWidth: CGFloat = 184
     private let rulerHeight: CGFloat = 30
     private let v1Height: CGFloat = 60
+    private let z1Height: CGFloat = 26
     private let v2Height: CGFloat = 44
     private let a1Height: CGFloat = 44
     private let trackSpacing: CGFloat = 5
     private let verticalPad: CGFloat = 7
     private let zoomSteps: [CGFloat] = [1.0, 2.0, 3.0, 4.0]
 
+    private var showsAutoZoomTrack: Bool {
+        !autoZoomSegments.isEmpty
+    }
+
     private var tracksAreaHeight: CGFloat {
-        v1Height + v2Height + a1Height + trackSpacing * 2 + verticalPad * 2
+        var total = v1Height + v2Height + a1Height + trackSpacing * 2 + verticalPad * 2
+        if showsAutoZoomTrack {
+            total += z1Height + trackSpacing
+        }
+        return total
     }
 
     private var totalHeight: CGFloat {
@@ -5228,6 +5628,11 @@ private struct CutTimelineView: View {
                                 VStack(spacing: trackSpacing) {
                                     screenTrackLayer(width: canvasW)
                                         .frame(width: canvasW, height: v1Height)
+
+                                    if showsAutoZoomTrack {
+                                        autoZoomTrackLayer(width: canvasW)
+                                            .frame(width: canvasW, height: z1Height)
+                                    }
 
                                     webcamTrackLayer(width: canvasW)
                                         .frame(width: canvasW, height: v2Height)
@@ -5385,6 +5790,21 @@ private struct CutTimelineView: View {
                 .padding(.horizontal, 12)
                 .frame(height: v1Height)
 
+                if showsAutoZoomTrack {
+                    HStack(spacing: 8) {
+                        trackBadge("Z1", color: .blue)
+                        Text("Zoom")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color.uishotInk)
+                        Spacer(minLength: 4)
+                        Text("\(autoZoomSegments.filter(\.isAccepted).count)/\(autoZoomSegments.count)")
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(Color.uishotInkSecondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: z1Height)
+                }
+
                 // V2 Webcam
                 HStack(spacing: 8) {
                     trackBadge("V2", color: hasWebcam ? .purple : .gray.opacity(0.45))
@@ -5522,6 +5942,69 @@ private struct CutTimelineView: View {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .strokeBorder(Color.uishotBrand.opacity(0.35), lineWidth: 0.75)
         )
+    }
+
+    private func autoZoomTrackLayer(width: CGFloat) -> some View {
+        let safeDur = max(0.3, duration)
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(Color.blue.opacity(0.08))
+
+            ForEach(autoZoomSegments) { seg in
+                let xStart = CGFloat(min(1, max(0, seg.start / safeDur))) * width
+                let xEnd = CGFloat(min(1, max(0, seg.end / safeDur))) * width
+                let segW = max(14, xEnd - xStart)
+                let isSelected = selectedAutoZoomId == seg.id
+
+                ZStack {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(seg.isAccepted ? Color.blue.opacity(isSelected ? 0.72 : 0.50) : Color.blue.opacity(0.14))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? Color.white.opacity(0.9) : Color.blue.opacity(seg.isAccepted ? 0.85 : 0.55),
+                                    style: StrokeStyle(lineWidth: isSelected ? 1.4 : 1.0, dash: seg.isAccepted ? [] : [4, 3])
+                                )
+                        )
+
+                    if segW >= 34 {
+                        HStack(spacing: 3) {
+                            Image(systemName: seg.isAccepted ? "plus.magnifyingglass" : "sparkles")
+                                .font(.system(size: 8.5, weight: .bold))
+                            Text(String(format: "%.1fx", seg.zoomScale))
+                                .font(.system(size: 9, weight: .bold).monospacedDigit())
+                        }
+                        .foregroundStyle(seg.isAccepted ? .white : Color.uishotInk)
+                        .lineLimit(1)
+                    }
+                }
+                .frame(width: segW, height: z1Height - 4)
+                .offset(x: xStart, y: 2)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    onToggleAcceptAutoZoom(seg.id)
+                }
+                .onTapGesture {
+                    onSelectAutoZoom(seg.id)
+                }
+                .contextMenu {
+                    Button(seg.isAccepted ? "Desativar zoom" : "Aceitar sugestão") {
+                        onToggleAcceptAutoZoom(seg.id)
+                    }
+                    Button("Editar nível e foco…") {
+                        onEditAutoZoom(seg.id)
+                    }
+                    Divider()
+                    Button("Remover", role: .destructive) {
+                        onDeleteAutoZoom(seg.id)
+                    }
+                }
+                .help(seg.isAccepted
+                      ? "Zoom ativo \(String(format: "%.1fx", seg.zoomScale)) (clique duplo para desativar)"
+                      : "Sugestão de zoom (clique duplo para aceitar)")
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
     }
 
     private func webcamTrackLayer(width: CGFloat) -> some View {
@@ -5962,6 +6445,7 @@ private struct FlowGifCanvasView: NSViewRepresentable {
     let subtitles: [TranscriptSegment]
     let showSubtitles: Bool
     var timelineSegments: [TimelineSegment] = []
+    var autoZoomSegments: [AutoZoomSegment] = []
     var suppressCropPreview: Bool = false
     let timestamp: TimeInterval
 
@@ -5977,6 +6461,7 @@ private struct FlowGifCanvasView: NSViewRepresentable {
             subtitles: subtitles,
             showSubtitles: showSubtitles,
             timelineSegments: timelineSegments,
+            autoZoomSegments: autoZoomSegments,
             suppressCropPreview: suppressCropPreview,
             timestamp: timestamp
         )
@@ -5990,6 +6475,7 @@ private final class FlowGifCanvasNSView: NSView {
     private var subtitles: [TranscriptSegment] = []
     private var showSubtitles: Bool = false
     private var timelineSegments: [TimelineSegment] = []
+    private var autoZoomSegments: [AutoZoomSegment] = []
     private var suppressCropPreview: Bool = false
     private var timestamp: TimeInterval = 0
     private var cachedFrameTimestamp: TimeInterval = -1
@@ -5998,6 +6484,8 @@ private final class FlowGifCanvasNSView: NSView {
     private var cachedCamWasCutout: Bool = false
     private var cachedCamImage: CGImage?
     private var cutoutCache: [TimeInterval: CGImage] = [:]
+    private var cachedCursorTrack: SmoothedCursorTrack?
+    private var cachedCursorTrackKey: String = ""
 
     func update(
         session: RecordedFlowSession,
@@ -6006,16 +6494,19 @@ private final class FlowGifCanvasNSView: NSView {
         subtitles: [TranscriptSegment],
         showSubtitles: Bool,
         timelineSegments: [TimelineSegment],
+        autoZoomSegments: [AutoZoomSegment],
         suppressCropPreview: Bool,
         timestamp: TimeInterval
     ) {
-        if self.session?.startedAt != session.startedAt {
+        if self.session?.id != session.id || self.session?.startedAt != session.startedAt {
             cachedFrameTimestamp = -1
             cachedImage = nil
             cachedCamTimestamp = -1
             cachedCamWasCutout = false
             cachedCamImage = nil
             cutoutCache.removeAll()
+            cachedCursorTrack = nil
+            cachedCursorTrackKey = ""
         }
         self.session = session
         self.pointerConfig = pointerConfig
@@ -6023,8 +6514,17 @@ private final class FlowGifCanvasNSView: NSView {
         self.subtitles = subtitles
         self.showSubtitles = showSubtitles
         self.timelineSegments = timelineSegments
+        self.autoZoomSegments = autoZoomSegments
         self.suppressCropPreview = suppressCropPreview
         self.timestamp = timestamp
+        let trackKey = "\(session.id.uuidString)-\(session.cursorSamples.count)-\(pointerConfig.cursorSmoothing.rawValue)"
+        if cachedCursorTrackKey != trackKey {
+            cachedCursorTrack = CursorSmoother.buildTrack(
+                samples: session.cursorSamples,
+                strength: pointerConfig.cursorSmoothing
+            )
+            cachedCursorTrackKey = trackKey
+        }
         if let frame = session.pageFrame(at: timestamp), frame.timestamp != cachedFrameTimestamp {
             cachedImage = FlowExporter.decodeCGImage(from: frame.jpegData)
             cachedFrameTimestamp = frame.timestamp
@@ -6104,6 +6604,8 @@ private final class FlowGifCanvasNSView: NSView {
             timestamp: timestamp,
             pointerConfig: pointerConfig,
             segment: activeSeg,
+            autoZoomSegments: autoZoomSegments,
+            smoothedCursorTrack: cachedCursorTrack,
             ignoreCropAndZoom: suppressCropPreview
         )
 

@@ -769,6 +769,7 @@ enum FlowVideoExporter {
         trimRange: ClosedRange<TimeInterval>? = nil,
         keptSegments: [ClosedRange<TimeInterval>]? = nil,
         timelineSegments: [TimelineSegment] = [],
+        autoZoomSegments: [AutoZoomSegment] = [],
         playbackSpeed: Double = 1.0,
         destinationURL: URL,
         onProgress: @escaping @Sendable (Double) -> Void
@@ -847,6 +848,10 @@ enum FlowVideoExporter {
 
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let drawRect = CGRect(x: 0, y: 0, width: targetW, height: targetH)
+        let smoothedCursorTrack = CursorSmoother.buildTrack(
+            samples: session.cursorSamples,
+            strength: pointerConfig.cursorSmoothing
+        )
         var cachedFrameTimestamp: TimeInterval = -1
         var cachedPageImage: CGImage = firstImage
         var cachedCamTimestamp: TimeInterval = -1
@@ -903,7 +908,9 @@ enum FlowVideoExporter {
                         session: session,
                         timestamp: t,
                         pointerConfig: pointerConfig,
-                        segment: activeSeg
+                        segment: activeSeg,
+                        autoZoomSegments: autoZoomSegments,
+                        smoothedCursorTrack: smoothedCursorTrack
                     )
 
                     if webcamConfig.isVisible, let camFrame = session.cameraFrame(at: t) {
@@ -1247,6 +1254,7 @@ enum FlowProjectBundleExporter {
         webcamConfig: WebcamConfig,
         transcriptSegments: [TranscriptSegment],
         exportPreset: FlowExportPreset,
+        autoZoomSegments: [AutoZoomSegment] = [],
         destinationURL: URL,
         onProgress: @escaping @Sendable (Double, String) -> Void
     ) async throws -> URL {
@@ -1275,6 +1283,7 @@ enum FlowProjectBundleExporter {
                 maxWidth: exportPreset.mp4MaxWidth,
                 fps: exportPreset.mp4Fps,
                 bitrate: exportPreset.mp4Bitrate,
+                autoZoomSegments: autoZoomSegments,
                 destinationURL: screenURL
             ) { frac in
                 onProgress(frac * screenEnd, "Vídeo da tela")

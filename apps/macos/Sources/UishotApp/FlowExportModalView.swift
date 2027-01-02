@@ -77,6 +77,7 @@ struct FlowExportTabView: View {
     let nonRemovedSegments: [TimelineSegment]
     let keptSegments: [ClosedRange<TimeInterval>]
     var timelineSegments: [TimelineSegment] = []
+    var autoZoomSegments: [AutoZoomSegment] = []
     let trimRange: ClosedRange<TimeInterval>
     let removedSegmentsCount: Int
     let playbackSpeed: Double
@@ -303,6 +304,7 @@ struct FlowExportTabView: View {
                     loopRange: effectiveTrimRange,
                     activeSegments: effectiveKeptSegments,
                     timelineSegments: timelineSegments,
+                    autoZoomSegments: autoZoomSegments,
                     playbackSpeed: playbackSpeed,
                     loopPlayback: true,
                     playhead: $previewPlayhead,
