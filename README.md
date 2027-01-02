@@ -65,7 +65,7 @@ Este método coloca o `uishot.app` direto em `Aplicativos`, sem o aviso de quare
 curl -fsSL https://raw.githubusercontent.com/yanvancelis/uishot/main/scripts/install.sh | bash
 ```
 
-O script consulta a última release no GitHub, baixa o `.zip` e confere o SHA-256 contra o `SHA256SUMS.txt` da própria release antes de instalar. Só substitui o app existente depois que o novo foi baixado, verificado e extraído; se qualquer etapa falhar (inclusive a consulta à API do GitHub), ele para com uma mensagem de erro e não altera nada. Para instalar uma versão específica: `bash install.sh v0.3.0`.
+O script consulta a última release no GitHub, baixa o `.zip` e confere o SHA-256 contra o `SHA256SUMS.txt` da própria release antes de instalar. Só substitui o app existente depois que o novo foi baixado, verificado e extraído; se qualquer etapa falhar (inclusive a consulta à API do GitHub), ele para com uma mensagem de erro e não altera nada. Para instalar uma versão específica: `bash install.sh v0.3.1`.
 
 ### Download manual em `.zip`
 

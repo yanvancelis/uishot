@@ -50,6 +50,22 @@ Observações:
 - Os testes Swift não abrem janelas nem dependem de display: cobrem lógica de gravação, exportação, persistência e atualização.
 - Mudou comportamento? Adicione ou ajuste testes. Corrigiu um bug? Inclua um teste que falharia sem a correção.
 
+## Como publicar uma release
+
+O fluxo é: atualizar a versão, integrar em `main` e enviar a tag. O workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) gera o app, o DMG, o ZIP, a CLI e o `SHA256SUMS.txt` e publica a release no GitHub.
+
+1. Atualize a versão em `Cargo.toml` (`[workspace.package]`), em `Cargo.lock` (crates `uishot-*`) e em `scripts/build-macos-app.sh` (`CFBundleShortVersionString`). Incremente também `CFBundleVersion`. Confira com `bash scripts/check-release-version.sh`.
+2. Abra o PR, espere o CI passar e faça o merge em `main`.
+3. No commit já em `main`, crie e envie a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+
+A tag precisa ser `vX.Y.Z` e coincidir com a versão dos arquivos; senão o workflow falha e nada é publicado. Também dá para disparar o mesmo workflow em **Actions → Release → Run workflow**, informando uma tag que já exista no remoto.
+
+Em PRs que alteram o empacotamento, o mesmo workflow roda em modo dry-run: gera os artefatos e os envia como artifacts da Action, sem criar release.
+
+A assinatura padrão no CI é *ad-hoc*, igual às releases feitas até aqui (sem Developer ID e sem notarização). Se no futuro houver certificado, cadastre os secrets `MACOS_CERT_P12` (arquivo `.p12` em Base64) e `MACOS_CERT_PASSWORD`; sem eles, o fallback continua *ad-hoc*.
+
+Não publique a release à mão com `gh release create` enquanto o workflow estiver ativo, para não duplicar a tag.
+
 ## Expectativas para Pull Requests
 
 - Um PR por assunto, pequeno e revisável, com descrição clara do **porquê**, do **o quê** e de **como foi testado**.

@@ -1,0 +1,246 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da release (ex.: v0.3.1). A tag já precisa existir no remoto."
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "scripts/build-macos-app.sh"
+      - "scripts/build-macos-dmg.sh"
+      - "scripts/package-macos-release.sh"
+      - "scripts/check-release-version.sh"
+      - "scripts/gen-swift-bindings.sh"
+      - "Cargo.toml"
+      - "Cargo.lock"
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: write
+
+env:
+  RUSTUP_TOOLCHAIN: "1.101.0"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+  MACOSX_DEPLOYMENT_TARGET: "14.0"
+  XCODE_VERSION: "26.4"
+
+jobs:
+  verify:
+    name: Verificar versão
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.sha }}
+          fetch-depth: 0
+      - name: Resolver tag e conferir versão
+        id: version
+        run: |
+          set -euo pipefail
+          PUBLISH=false
+          TAG=""
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            PUBLISH=true
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+            PUBLISH=true
+          fi
+
+          if [ -n "$TAG" ]; then
+            bash scripts/check-release-version.sh "$TAG"
+            case "$TAG" in
+              v*) ;;
+              *) TAG="v$TAG" ;;
+            esac
+          else
+            bash scripts/check-release-version.sh
+          fi
+
+          VERSION="$(awk '
+            $0 == "[workspace.package]" { in_ws = 1; next }
+            in_ws && /^\[/ { in_ws = 0 }
+            in_ws && $1 == "version" { gsub(/"/, "", $3); print $3; exit }
+          ' Cargo.toml)"
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG:-v$VERSION}" >> "$GITHUB_OUTPUT"
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+          echo "Versão $VERSION · tag ${TAG:-v$VERSION} · publicar=$PUBLISH"
+
+  package:
+    name: Testar e empacotar (macOS arm64)
+    needs: verify
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.sha }}
+      - name: Selecionar Xcode
+        run: |
+          sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          xcodebuild -version
+          swift --version
+          uname -m
+          test "$(uname -m)" = "arm64"
+      - name: Instalar toolchain Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - name: Localizar Google Chrome
+        run: |
+          CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          test -x "$CHROME" || { echo "::error::Google Chrome não encontrado no runner"; exit 1; }
+          "$CHROME" --version
+          echo "UISHOT_CHROME=$CHROME" >> "$GITHUB_ENV"
+      - name: cargo test (sem E2E)
+        run: cargo test --workspace --locked -- --skip e2e_
+      - name: cargo test (E2E)
+        run: |
+          cargo test -p uishot-cli --test e2e_capture --locked -- --nocapture 2>&1 | tee e2e.log
+          if grep -q "Pulando teste E2E" e2e.log; then
+            echo "::error::Algum teste E2E foi pulado por falta de navegador"
+            exit 1
+          fi
+      - name: Gerar bindings UniFFI
+        run: bash scripts/gen-swift-bindings.sh
+      - name: swift test
+        run: swift test --package-path apps/macos
+      - name: Testar instalador
+        run: bash scripts/test-install.sh
+      - name: Configurar assinatura
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # As releases manuais da v0.3.0 foram assinadas ad-hoc (sem Developer ID).
+          # Sem certificado nos secrets, o CI faz o mesmo. Com MACOS_CERT_P12
+          # (base64) e MACOS_CERT_PASSWORD, importa o .p12 num keychain temporário.
+          if [ -z "${MACOS_CERT_P12:-}" ]; then
+            echo "CODESIGN_IDENTITY=-" >> "$GITHUB_ENV"
+            echo "Assinatura ad-hoc (nenhum certificado configurado)."
+            exit 0
+          fi
+          if [ -z "${MACOS_CERT_PASSWORD:-}" ]; then
+            echo "::error::MACOS_CERT_P12 está definido, mas falta MACOS_CERT_PASSWORD."
+            exit 1
+          fi
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/uishot-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
+          CERT_PATH="$RUNNER_TEMP/macos-cert.p12"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$CERT_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$MACOS_CERT_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain
+
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F '"' '/"/ { print $2; exit }')"
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::Nenhuma identidade de codesign encontrada no certificado importado."
+            exit 1
+          fi
+          echo "CODESIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "Assinando com identidade: $IDENTITY"
+          rm -f "$CERT_PATH"
+      - name: Compilar app, DMG, ZIP, CLI e SHA256SUMS
+        run: bash scripts/package-macos-release.sh --build
+      - name: Conferir nomes e versão dos artefatos
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          APP_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/uishot.app/Contents/Info.plist)"
+          test "$APP_VERSION" = "$VERSION"
+          test -f "dist/uishot-v${VERSION}-macos-arm64.dmg"
+          test -f "dist/uishot-v${VERSION}-macos-arm64.zip"
+          test -f "dist/uishot-cli-v${VERSION}-macos-arm64.tar.gz"
+          test -f "dist/SHA256SUMS.txt"
+          unzip -l "dist/uishot-v${VERSION}-macos-arm64.zip" | grep -q 'uishot.app/Contents/MacOS/uishot'
+          tar -tzf "dist/uishot-cli-v${VERSION}-macos-arm64.tar.gz" | grep -qx 'uishot'
+          cat dist/SHA256SUMS.txt
+          codesign -dv --verbose=2 dist/uishot.app 2>&1 | head -n 20
+      - name: Separar artefatos da release
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp "dist/uishot-v${VERSION}-macos-arm64.dmg" \
+             "dist/uishot-v${VERSION}-macos-arm64.zip" \
+             "dist/uishot-cli-v${VERSION}-macos-arm64.tar.gz" \
+             "dist/SHA256SUMS.txt" \
+             release-assets/
+      - name: Publicar artefatos do dry-run
+        if: needs.verify.outputs.publish != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: uishot-v${{ needs.verify.outputs.version }}-macos-arm64-dry-run
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Guardar artefatos para publicação
+        if: needs.verify.outputs.publish == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: uishot-release-assets
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publicar release
+    needs: [verify, package]
+    if: needs.verify.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: uishot-release-assets
+          path: release-assets
+      - name: Criar release no GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::A release $TAG já existe. Apague-a antes de republicar."
+            exit 1
+          fi
+          gh release create "$TAG" \
+            "release-assets/uishot-v${VERSION}-macos-arm64.dmg" \
+            "release-assets/uishot-v${VERSION}-macos-arm64.zip" \
+            "release-assets/uishot-cli-v${VERSION}-macos-arm64.tar.gz" \
+            "release-assets/SHA256SUMS.txt" \
+            --title "uishot ${TAG}" \
+            --generate-notes \
+            --latest

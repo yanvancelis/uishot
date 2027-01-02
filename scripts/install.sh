@@ -4,7 +4,7 @@
 #
 # Uso:
 #   install.sh             # instala a release mais recente
-#   install.sh v0.3.0      # instala uma versão específica
+#   install.sh v0.3.1      # instala uma versão específica
 #
 # O pacote é verificado contra o SHA256SUMS.txt da própria release antes de
 # qualquer alteração no sistema. O app já instalado só é substituído depois que
@@ -64,11 +64,11 @@ resolve_latest_tag() {
   if ! json="$(curl_fetch "$API_URL")"; then
     die "não foi possível consultar a última versão em $API_URL.
   Verifique sua conexão (ou o limite de requisições do GitHub; defina GITHUB_TOKEN)
-  ou informe a versão manualmente, por exemplo: install.sh v0.3.0"
+  ou informe a versão manualmente, por exemplo: install.sh v0.3.1"
   fi
   tag="$(printf '%s' "$json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
   if [ -z "$tag" ]; then
-    die "a resposta de $API_URL não contém 'tag_name'. Informe a versão manualmente, por exemplo: install.sh v0.3.0"
+    die "a resposta de $API_URL não contém 'tag_name'. Informe a versão manualmente, por exemplo: install.sh v0.3.1"
   fi
   printf '%s' "$tag"
 }
