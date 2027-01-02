@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Versão fixa do Rust para que novos lints do Clippy não quebrem o CI sem
+  # alteração no código. Atualize aqui de forma deliberada.
+  RUSTUP_TOOLCHAIN: "1.101.0"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+  # Mesmo alvo de implantação usado em scripts/build-macos-app.sh.
+  MACOSX_DEPLOYMENT_TARGET: "14.0"
+  # O app usa APIs do macOS 26 (Liquid Glass) atrás de `#available`, então
+  # precisa compilar com o SDK do Xcode 26 (o runner macos-26 traz 26.x).
+  XCODE_VERSION: "26.4"
+
+jobs:
+  rust-fmt:
+    name: Rust / rustfmt
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Instalar toolchain Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
+      - name: cargo fmt --check
+        run: cargo fmt --all -- --check
+
+  # Clippy e testes rodam em macOS Apple Silicon (plataforma-alvo do produto):
+  # boa parte de `uishot-cdp` (ex.: detecção de localhost, leitura de Info.plist
+  # do navegador) só é compilada em macOS e seria ignorada, ou geraria
+  # falsos positivos de código morto, em Linux.
+  rust-clippy-test:
+    name: Rust / clippy + testes (macOS arm64)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Instalar toolchain Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Os testes E2E (crates/uishot-cli/tests/e2e_capture.rs) ficam num job próprio.
+      - name: cargo test (sem E2E)
+        run: cargo test --workspace --locked -- --skip e2e_
+
+  # Testes ponta a ponta contra um Chromium real. O runner macOS já traz o
+  # Google Chrome instalado, então não é preciso baixar nada. Como os testes
+  # fazem "skip" silencioso quando não acham navegador, o job falha
+  # explicitamente se o Chrome não existir, evitando um verde falso.
+  rust-e2e:
+    name: Rust / E2E com Chrome (macOS arm64)
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Instalar toolchain Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - name: Localizar Google Chrome
+        run: |
+          CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          test -x "$CHROME" || { echo "::error::Google Chrome não encontrado no runner"; exit 1; }
+          "$CHROME" --version
+          echo "UISHOT_CHROME=$CHROME" >> "$GITHUB_ENV"
+      - name: cargo test (E2E)
+        run: |
+          cargo test -p uishot-cli --test e2e_capture --locked -- --nocapture 2>&1 | tee e2e.log
+          if grep -q "Pulando teste E2E" e2e.log; then
+            echo "::error::Algum teste E2E foi pulado por falta de navegador"
+            exit 1
+          fi
+
+  macos-app:
+    name: App macOS / build (Xcode 26, arm64)
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Selecionar Xcode
+        run: |
+          sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          xcodebuild -version
+          swift --version
+      - name: Instalar toolchain Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      # Compila uishot-ffi (release, exigido pelo Package.swift) e gera os
+      # bindings Swift/UniFFI em apps/macos/Sources/{UishotFFI,CUishotFFI}.
+      - name: Gerar bindings UniFFI
+        run: bash scripts/gen-swift-bindings.sh
+      # Build de debug: valida compilação e link sem o custo da otimização do
+      # Swift. Não há assinatura, notarização nem empacotamento.
+      - name: swift build
+        run: swift build --package-path apps/macos
+
+  ci-success:
+    name: CI / resultado
+    if: always()
+    needs: [rust-fmt, rust-clippy-test, rust-e2e, macos-app]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verificar jobs
+        run: |
+          echo '${{ toJSON(needs) }}'
+          if [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = "true" ]; then
+            exit 1
+          fi

@@ -1,5 +1,7 @@
 # uishot
 
+[![CI](https://github.com/yanvancelis/uishot/actions/workflows/ci.yml/badge.svg)](https://github.com/yanvancelis/uishot/actions/workflows/ci.yml)
+
 **Capture telas, janelas e fluxos completos em alta definição, com edição, narração, webcam e exportação otimizada em um único app nativo para macOS.**
 
 O uishot é um estúdio leve para macOS (e CLI) feito para quem precisa apresentar, revisar ou documentar interfaces sem perder tempo tirando print por print ou abrindo vários editores. Digite um endereço, escolha um servidor `localhost` ou capture uma janela ou tela do seu Mac para gerar prints, vídeos MP4, GIFs animados, legendas e roteiros prontos para portfólios, apresentações, redes sociais, documentação e revisões de design.
