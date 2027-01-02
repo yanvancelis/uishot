@@ -106,11 +106,35 @@ jobs:
       # Swift. Não há assinatura, notarização nem empacotamento.
       - name: swift build
         run: swift build --package-path apps/macos
+      # Testes unitários (XCTest) de gravação, exportação, persistência e
+      # atualizador. Rodam sem display: só CoreGraphics/ImageIO e sistema de arquivos.
+      - name: swift test
+        run: swift test --package-path apps/macos
+
+  scripts:
+    name: Scripts / shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck
+        run: shellcheck -x scripts/*.sh
+
+  # Exercita scripts/install.sh contra uma release falsa em disco (file://):
+  # verificação de SHA-256, troca segura do app e erro claro quando a API falha.
+  install-script:
+    name: Scripts / teste do install.sh (macOS arm64)
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Testar instalador
+        run: bash scripts/test-install.sh
 
   ci-success:
     name: CI / resultado
     if: always()
-    needs: [rust-fmt, rust-clippy-test, rust-e2e, macos-app]
+    needs: [rust-fmt, rust-clippy-test, rust-e2e, macos-app, scripts, install-script]
     runs-on: ubuntu-latest
     steps:
       - name: Verificar jobs

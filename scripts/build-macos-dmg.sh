@@ -280,7 +280,7 @@ sleep 1
 
 echo "▸ Desmontando volume temporário…"
 DETACHED=false
-for attempt in 1 2 3 4 5; do
+for _ in 1 2 3 4 5; do
   if hdiutil detach "$MOUNT_DIR" >/dev/null 2>&1; then
     DETACHED=true
     break
