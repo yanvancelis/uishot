@@ -6,10 +6,7 @@ Só a **versão mais recente** publicada em [Releases](https://github.com/yanvan
 
 ## Como reportar uma vulnerabilidade
 
-**Não abra uma *issue* pública.** Use um destes canais:
-
-1. Relato privado pelo GitHub: na aba [Security](https://github.com/yanvancelis/uishot/security) do repositório, clique em **Report a vulnerability**.
-2. Se esse botão não estiver disponível, envie um e-mail para **yanvancelis@gmail.com** com o assunto `[uishot] vulnerabilidade`.
+**Não abra uma *issue* pública.** Envie um e-mail para **yanvancelis@gmail.com** com o assunto `[uishot] vulnerabilidade`. Se o repositório tiver o relato privado de vulnerabilidades do GitHub habilitado, você também pode usar a aba [Security](https://github.com/yanvancelis/uishot/security), em **Report a vulnerability**.
 
 Inclua, se possível: versão do uishot e do macOS, passos para reproduzir, impacto esperado e, se tiver, uma prova de conceito. Evite enviar dados pessoais reais.
 

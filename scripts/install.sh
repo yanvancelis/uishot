@@ -74,7 +74,7 @@ resolve_latest_tag() {
 }
 
 if [ "$VERSION" = "latest" ]; then
-  echo "▸ Consultando a última versão de $REPO…"
+  echo "▸ Consultando a última versão de ${REPO}…"
   TAG="$(resolve_latest_tag)"
 else
   case "$VERSION" in
@@ -131,7 +131,7 @@ fi
 # Copia para o mesmo diretório do destino para que a troca final seja um simples `mv`.
 NEW_TMP="$DEST_DIR/.$APP_NAME.new.$$"
 OLD_TMP="$DEST_DIR/.$APP_NAME.old.$$"
-echo "▸ Instalando em $DEST_APP…"
+echo "▸ Instalando em ${DEST_APP}…"
 rm -rf "$NEW_TMP" "$OLD_TMP"
 ditto "$STAGED_APP" "$NEW_TMP" || die "falha ao copiar o app para $DEST_DIR. O app instalado não foi alterado."
 
