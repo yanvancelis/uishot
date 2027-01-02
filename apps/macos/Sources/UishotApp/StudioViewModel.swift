@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Observation
+import QuickAccessKit
 import UishotFFI
 import UniformTypeIdentifiers
 
@@ -3427,6 +3428,7 @@ final class StudioViewModel {
                 self.isBusy = false
                 if fromHUD {
                     self.showDesktopHudFeedback("Print salvo na sessão")
+                    QuickAccessModel.shared.present(CaptureItem(shot: shot))
                 } else {
                     self.showFloatingCaptureStack = true
                 }

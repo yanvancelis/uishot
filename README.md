@@ -31,6 +31,7 @@ O uishot é um estúdio leve para macOS (e CLI) feito para quem precisa apresent
 - **Biblioteca unificada de Sessões:** prints, vídeos, GIFs e áudios ficam salvos automaticamente na pasta escolhida por você, organizados por sessão. Renomear sessões e arquivos na interface atualiza diretamente os arquivos no Finder.
 - **Hover rápido e visualização em tela cheia:** passe o mouse para visualizar ou copiar rapidamente entre chats e documentos, clique para ampliar com cabeçalho contextual e dê duplo clique para abrir no Quick Look nativo do macOS.
 - **Arrastar e soltar:** puxe imagens direto da galeria para o Figma, Slack, Notion ou Finder.
+- **Miniatura flutuante pós-captura:** ao tirar um print de tela pela barra flutuante de captura, uma miniatura aparece no canto da tela (sem roubar o foco) para arrastar direto para outros apps, copiar, abrir no Quick Look/galeria ou mostrar no Finder. Configurável em `Opções Avançadas`.
 - **Instalador nativo `.dmg` e atualização em um clique:** instale arrastando para `Aplicativos` (o app também sugere mover/substituir automaticamente se aberto a partir do `.dmg` ou de `Downloads`). Quando sair uma nova versão, um botão aparece na barra superior para baixar, verificar a integridade, instalar e reiniciar.
 - **Sem pedir acesso a outros apps no modo navegador:** na primeira abertura, o uishot baixa silenciosamente o próprio motor de captura em segundo plano, apenas uma vez. A permissão de Gravação de Tela do macOS só é solicitada quando você usa o canal de Tela e Janela.
 
