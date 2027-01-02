@@ -86,14 +86,22 @@ enum CursorSmoother {
         }
         let a = samples[low]
         let b = samples[high]
-        guard b.isVisible || a.isVisible else {
+        if !a.isVisible && !b.isVisible {
             return (b.cssPoint, false, false)
+        }
+        if !a.isVisible && b.isVisible {
+            // Ainda oculto até o instante exato de reentrada em `b`.
+            return (b.cssPoint, false, false)
+        }
+        if a.isVisible && !b.isVisible {
+            // Mantém a última posição visível sem arrastar para o ponto fora da tela.
+            return (a.cssPoint, true, a.isPressed)
         }
         let span = max(0.0001, b.timestamp - a.timestamp)
         let t = max(0, min(1, CGFloat((timestamp - a.timestamp) / span)))
         let x = a.cssPoint.x + (b.cssPoint.x - a.cssPoint.x) * t
         let y = a.cssPoint.y + (b.cssPoint.y - a.cssPoint.y) * t
-        return (CGPoint(x: x, y: y), b.isVisible || a.isVisible, a.isPressed || b.isPressed)
+        return (CGPoint(x: x, y: y), true, a.isPressed || b.isPressed)
     }
 
     /// Avança um passo analítico exato de mola criticamente amortecida (ζ = 1, sem overshoot).

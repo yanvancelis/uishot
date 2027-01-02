@@ -124,8 +124,8 @@ final class PurposePresetsTests: TempDirTestCase {
         let emptyDevices = PurposePresetConfig(presetIds: [], includeWindow: false, customEnabled: false).normalized()
         XCTAssertTrue(emptyDevices.includeWindow, "sem dispositivos ativos, ativa janela como fallback")
 
-        let a = PurposePresetConfig(presetIds: ["desktop-app", "mobile-app"], themes: ["dark", "light"], customWidth: 1000)
-        let b = PurposePresetConfig(presetIds: ["mobile-app", "desktop-app"], themes: ["light", "dark"], customWidth: 2000)
+        let a = PurposePresetConfig(presetIds: ["desktop-app", "mobile-app"], customWidth: 1000, themes: ["dark", "light"])
+        let b = PurposePresetConfig(presetIds: ["mobile-app", "desktop-app"], customWidth: 2000, themes: ["light", "dark"])
         XCTAssertTrue(a.semanticallyMatches(b), "ordem e customWidth (quando custom desativado) não alteram equivalência")
     }
 
