@@ -1,9 +1,9 @@
 use uishot_core::{
     assert_capture_url, build_jobs, default_presets, filename_for, find_preset, is_local_host,
-    normalize_url, parse_cookie_header, resolve_custom_viewport, slug_from_url,
+    normalize_route_url, normalize_url, parent_path_for, parse_cookie_header,
+    resolve_custom_viewport, route_pattern, slug_from_url, sort_routes_hierarchically,
     url_with_print_theme, CaptureRequest, CoreError, CustomPresetInput, DiscoveredRoute,
-    OutputFormat, PrintScale, PrintTheme, normalize_route_url, parent_path_for, route_pattern,
-    sort_routes_hierarchically,
+    OutputFormat, PrintScale, PrintTheme,
 };
 
 #[test]
@@ -85,22 +85,37 @@ fn url_gate_and_naming_behave_as_expected() {
     assert!(assert_capture_url("http://127.0.0.1:4000", Some("localhost")).is_ok());
     assert!(assert_capture_url("https://evil.com", Some("localhost,example.com")).is_err());
 
-    let themed = url_with_print_theme("https://example.com/a?foo=1&print_theme=light", PrintTheme::Dark);
+    let themed = url_with_print_theme(
+        "https://example.com/a?foo=1&print_theme=light",
+        PrintTheme::Dark,
+    );
     assert!(themed.contains("foo=1"));
     assert!(themed.contains("print_theme=dark"));
     assert!(!themed.contains("print_theme=light"));
 
     assert_eq!(slug_from_url("https://example.com/"), "home");
-    assert_eq!(slug_from_url("https://example.com/app/dashboard/"), "app_dashboard");
     assert_eq!(
-        filename_for("https://example.com/app/dashboard", "desktop-app", PrintTheme::Dark, 2, OutputFormat::Png.extension()),
+        slug_from_url("https://example.com/app/dashboard/"),
+        "app_dashboard"
+    );
+    assert_eq!(
+        filename_for(
+            "https://example.com/app/dashboard",
+            "desktop-app",
+            PrintTheme::Dark,
+            2,
+            OutputFormat::Png.extension()
+        ),
         "app_dashboard_dark_desktop-app_2x.png"
     );
 }
 
 #[test]
 fn cookie_parser_decodes_and_duplicates_loopback() {
-    let cookies = parse_cookie_header(Some("session=abc%20123; theme=dark"), "http://localhost:3333/home");
+    let cookies = parse_cookie_header(
+        Some("session=abc%20123; theme=dark"),
+        "http://localhost:3333/home",
+    );
     assert_eq!(cookies.len(), 4);
     assert_eq!(cookies[0].name, "session");
     assert_eq!(cookies[0].value, "abc 123");

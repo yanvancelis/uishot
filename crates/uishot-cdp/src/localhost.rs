@@ -241,9 +241,9 @@ fn decode_html_entities(input: &str) -> String {
             "quot" => Some('"'),
             "apos" => Some('\''),
             "nbsp" => Some(' '),
-            s if s.starts_with("#x") || s.starts_with("#X") => {
-                u32::from_str_radix(&s[2..], 16).ok().and_then(char::from_u32)
-            }
+            s if s.starts_with("#x") || s.starts_with("#X") => u32::from_str_radix(&s[2..], 16)
+                .ok()
+                .and_then(char::from_u32),
             s if s.starts_with('#') => s[1..].parse::<u32>().ok().and_then(char::from_u32),
             _ => None,
         };
@@ -317,7 +317,10 @@ async fn read_body_prefix(resp: &mut reqwest::Response) -> Vec<u8> {
     buf
 }
 
-async fn probe_candidate(client: &reqwest::Client, candidate: CandidatePort) -> Option<LocalhostService> {
+async fn probe_candidate(
+    client: &reqwest::Client,
+    candidate: CandidatePort,
+) -> Option<LocalhostService> {
     for url in probe_urls(&candidate) {
         let Ok(mut resp) = client.get(&url).send().await else {
             continue;
@@ -330,7 +333,8 @@ async fn probe_candidate(client: &reqwest::Client, candidate: CandidatePort) -> 
         }
         let body = read_body_prefix(&mut resp).await;
         let html = String::from_utf8_lossy(&body);
-        let title = extract_html_title(&html).unwrap_or_else(|| format!("localhost:{}", candidate.port));
+        let title =
+            extract_html_title(&html).unwrap_or_else(|| format!("localhost:{}", candidate.port));
         return Some(LocalhostService {
             port: candidate.port,
             url: format!("http://localhost:{}", candidate.port),
@@ -374,8 +378,14 @@ mod tests {
             Some("Meu & Projeto • \"Dev\" 'Local' <v1>")
         );
 
-        assert_eq!(extract_html_title("<html><head><title>   </title></head></html>"), None);
-        assert_eq!(extract_html_title("<html><body>sem titulo</body></html>"), None);
+        assert_eq!(
+            extract_html_title("<html><head><title>   </title></head></html>"),
+            None
+        );
+        assert_eq!(
+            extract_html_title("<html><body>sem titulo</body></html>"),
+            None
+        );
         assert_eq!(
             extract_html_title("<titlex>Errado</titlex><title>Certo</title>").as_deref(),
             Some("Certo")

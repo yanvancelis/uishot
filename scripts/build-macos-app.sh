@@ -72,7 +72,7 @@ PLIST
 
 if [ -z "${CODESIGN_IDENTITY:-}" ]; then
   IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
-  if echo "$IDENTITIES" | grep -q '"uishot Local Dev"'; then
+  if grep -q '"uishot Local Dev"' <<<"$IDENTITIES"; then
     CODESIGN_IDENTITY="uishot Local Dev"
   else
     DEV_ID="$(echo "$IDENTITIES" | sed -n 's/.*"\(Developer ID Application[^"]*\)".*/\1/p' | head -n 1 || true)"

@@ -1,15 +1,15 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
 use uishot_cdp::{capture_batch, discover_browser, discover_routes};
 use uishot_core::{
     CaptureEvent, CaptureRequest, CustomPresetInput, OutputFormat, PrintScale, PrintTheme,
     RouteCrawlEvent, RouteCrawlRequest,
 };
 use uishot_imaging::{create_zip_from_files, read_png_dimensions};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-use tokio_util::sync::CancellationToken;
 
 const TEST_HTML: &str = r#"<!doctype html>
 <html lang="pt-BR">
@@ -123,7 +123,11 @@ async fn e2e_parallel_capture_modal_and_zip() {
         .unwrap();
     let bytes = std::fs::read(&desktop_shot.file_path).unwrap();
     let (w, h) = read_png_dimensions(&bytes).unwrap();
-    assert_eq!((w, h), (2880, 1800), "captura padrão deve ser viewport exato 2880×1800, obteve {w}×{h}");
+    assert_eq!(
+        (w, h),
+        (2880, 1800),
+        "captura padrão deve ser viewport exato 2880×1800, obteve {w}×{h}"
+    );
     assert!(std::path::Path::new(&desktop_shot.thumbnail_path).exists());
 
     let custom_shot = summary
@@ -296,7 +300,10 @@ async fn e2e_route_crawl_discovers_hierarchy_and_filters() {
     .expect("mapeamento de rotas deve funcionar");
 
     let paths: Vec<&str> = routes.iter().map(|r| r.path.as_str()).collect();
-    assert_eq!(paths, vec!["/", "/clientes/101", "/dashboard", "/dashboard/relatorios"]);
+    assert_eq!(
+        paths,
+        vec!["/", "/clientes/101", "/dashboard", "/dashboard/relatorios"]
+    );
     let cliente = routes.iter().find(|r| r.path == "/clientes/101").unwrap();
     assert_eq!(cliente.pattern.as_deref(), Some("/clientes/:id"));
     assert_eq!(cliente.collapsed_count, 1);

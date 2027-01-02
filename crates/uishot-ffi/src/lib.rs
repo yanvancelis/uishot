@@ -2,6 +2,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use tokio::runtime::Runtime;
+use tokio::sync::Mutex as AsyncMutex;
+use tokio_util::sync::CancellationToken;
 use uishot_cdp::{
     capture_batch, discover_all_browsers, discover_browser, discover_localhost_services,
     discover_routes, download_chrome_for_testing, probe_browser_version, BrowserBinary,
@@ -13,9 +16,6 @@ use uishot_core::{
     RouteCrawlEvent, RouteCrawlRequest,
 };
 use uishot_imaging::create_zip_from_files;
-use tokio::runtime::Runtime;
-use tokio::sync::Mutex as AsyncMutex;
-use tokio_util::sync::CancellationToken;
 
 uniffi::setup_scaffolding!();
 
@@ -371,10 +371,12 @@ fn convert_request(
     preferred_browser: Option<PathBuf>,
 ) -> Result<CaptureRequest, FfiError> {
     let normalized = normalize_url(&req.url);
-    let url = assert_capture_url(&normalized, None)
-        .map_err(|e| FfiError::Message { message: e.to_string() })?;
-    let scale = PrintScale::new(req.scale)
-        .map_err(|e| FfiError::Message { message: e.to_string() })?;
+    let url = assert_capture_url(&normalized, None).map_err(|e| FfiError::Message {
+        message: e.to_string(),
+    })?;
+    let scale = PrintScale::new(req.scale).map_err(|e| FfiError::Message {
+        message: e.to_string(),
+    })?;
     let format = OutputFormat::parse(&req.format).unwrap_or(OutputFormat::Png);
     let themes: Vec<PrintTheme> = req
         .themes
@@ -515,7 +517,11 @@ impl UishotEngine {
             .collect()
     }
 
-    pub fn resolve_custom_preset(&self, target_width: u32, target_height: u32) -> FfiResolvedCustom {
+    pub fn resolve_custom_preset(
+        &self,
+        target_width: u32,
+        target_height: u32,
+    ) -> FfiResolvedCustom {
         let r = resolve_custom_viewport(target_width, target_height);
         FfiResolvedCustom {
             css_width: r.css_width,
@@ -701,13 +707,20 @@ impl UishotEngine {
         job_id
     }
 
-    pub fn export_zip(&self, entries: Vec<FfiZipEntry>, dest_path: String) -> Result<u64, FfiError> {
+    pub fn export_zip(
+        &self,
+        entries: Vec<FfiZipEntry>,
+        dest_path: String,
+    ) -> Result<u64, FfiError> {
         let pairs: Vec<(String, PathBuf)> = entries
             .into_iter()
             .map(|e| (e.filename, PathBuf::from(e.file_path)))
             .collect();
-        create_zip_from_files(&pairs, PathBuf::from(dest_path).as_path())
-            .map_err(|e| FfiError::Message { message: e.to_string() })
+        create_zip_from_files(&pairs, PathBuf::from(dest_path).as_path()).map_err(|e| {
+            FfiError::Message {
+                message: e.to_string(),
+            }
+        })
     }
 
     pub fn live_open(
@@ -720,8 +733,9 @@ impl UishotEngine {
         frame_listener: Box<dyn LiveFrameListener>,
     ) -> Result<(), FfiError> {
         let normalized = normalize_url(&url);
-        let parsed = assert_capture_url(&normalized, None)
-            .map_err(|e| FfiError::Message { message: e.to_string() })?;
+        let parsed = assert_capture_url(&normalized, None).map_err(|e| FfiError::Message {
+            message: e.to_string(),
+        })?;
         let parsed_theme = PrintTheme::parse(&theme).unwrap_or(PrintTheme::Dark);
         let listener: Arc<dyn LiveFrameListener> = Arc::from(frame_listener);
 
@@ -756,7 +770,9 @@ impl UishotEngine {
                 on_frame,
             )
             .await
-            .map_err(|e| FfiError::Message { message: e.to_string() })?;
+            .map_err(|e| FfiError::Message {
+                message: e.to_string(),
+            })?;
 
             *guard = Some(Arc::new(session));
             Ok(())
@@ -765,8 +781,9 @@ impl UishotEngine {
 
     pub fn live_navigate(&self, url: String) -> Result<(), FfiError> {
         let normalized = normalize_url(&url);
-        let parsed = assert_capture_url(&normalized, None)
-            .map_err(|e| FfiError::Message { message: e.to_string() })?;
+        let parsed = assert_capture_url(&normalized, None).map_err(|e| FfiError::Message {
+            message: e.to_string(),
+        })?;
         let holder = Arc::clone(&self.live_session);
         self.rt.block_on(async move {
             let maybe = holder.lock().await.clone();
@@ -782,7 +799,9 @@ impl UishotEngine {
             }
             live.navigate(parsed.as_str())
                 .await
-                .map_err(|e| FfiError::Message { message: e.to_string() })?;
+                .map_err(|e| FfiError::Message {
+                    message: e.to_string(),
+                })?;
             Ok(())
         })
     }

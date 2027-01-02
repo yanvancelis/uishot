@@ -244,8 +244,8 @@ pub async fn discover_routes(
 ) -> Result<Vec<DiscoveredRoute>, CdpError> {
     let started = Instant::now();
     let normalized_start = normalize_url(&request.url);
-    let base_url = assert_capture_url(&normalized_start, None)
-        .map_err(uishot_core::CoreError::from)?;
+    let base_url =
+        assert_capture_url(&normalized_start, None).map_err(uishot_core::CoreError::from)?;
     let max_depth = request.max_depth.clamp(1, 3);
     let max_routes = request.max_routes.clamp(1, 60);
 

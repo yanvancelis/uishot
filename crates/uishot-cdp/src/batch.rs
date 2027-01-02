@@ -7,18 +7,18 @@ use std::time::{Duration, Instant};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use chrono::Local;
+use serde_json::{json, Value};
+use tokio::sync::{Mutex, Semaphore};
+use tokio_util::sync::CancellationToken;
 use uishot_core::{
     build_jobs, filename_for, parse_cookie_header, url_with_print_theme, CaptureEvent, CaptureJob,
-    CaptureRequest, CaptureSummary, CapturedShot, CookieInput, OutputFormat, PrintTheme,
-    MOBILE_UA, OVERLAY_SELECTOR, THEME_STORAGE_KEY,
+    CaptureRequest, CaptureSummary, CapturedShot, CookieInput, OutputFormat, PrintTheme, MOBILE_UA,
+    OVERLAY_SELECTOR, THEME_STORAGE_KEY,
 };
 use uishot_imaging::{
     encode_output, fit_exact_png, generate_thumbnail_webp, read_png_dimensions,
     stitch_vertical_pngs,
 };
-use serde_json::{json, Value};
-use tokio::sync::{Mutex, Semaphore};
-use tokio_util::sync::CancellationToken;
 
 use crate::browser::{default_runs_dir, resolve_browser, BrowserProcess};
 use crate::protocol::CdpConnection;
@@ -234,8 +234,16 @@ pub(crate) async fn capture_png_smart(
     .await
     .unwrap_or_else(|_| json!({ "width": 0, "height": 0 }));
 
-    let css_w = metrics.get("width").and_then(Value::as_f64).unwrap_or(0.0).ceil() as u32;
-    let css_h = metrics.get("height").and_then(Value::as_f64).unwrap_or(0.0).ceil() as u32;
+    let css_w = metrics
+        .get("width")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0)
+        .ceil() as u32;
+    let css_h = metrics
+        .get("height")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0)
+        .ceil() as u32;
     let total_px_h = css_h.saturating_mul(scale as u32);
 
     if css_h == 0 || total_px_h <= MAX_GPU_TEXTURE_PX {
@@ -307,7 +315,14 @@ pub(crate) async fn run_dom_prep_and_capture(
     restore_after: bool,
     cancel: &CancellationToken,
 ) -> Result<Vec<u8>, CdpError> {
-    eval_js(conn, session_id, DOM_PREP_JS, Duration::from_secs(10), Some(cancel)).await?;
+    eval_js(
+        conn,
+        session_id,
+        DOM_PREP_JS,
+        Duration::from_secs(10),
+        Some(cancel),
+    )
+    .await?;
 
     let theme_json = serde_json::to_string(job.theme.as_str()).unwrap();
     let key_json = serde_json::to_string(THEME_STORAGE_KEY).unwrap();
@@ -322,8 +337,22 @@ pub(crate) async fn run_dom_prep_and_capture(
     )
     .await?;
 
-    let _ = eval_js(conn, session_id, "window.__uishot.waitFonts(5000)", Duration::from_secs(7), Some(cancel)).await;
-    let _ = eval_js(conn, session_id, "window.__uishot.waitImages(12000)", Duration::from_secs(14), Some(cancel)).await;
+    let _ = eval_js(
+        conn,
+        session_id,
+        "window.__uishot.waitFonts(5000)",
+        Duration::from_secs(7),
+        Some(cancel),
+    )
+    .await;
+    let _ = eval_js(
+        conn,
+        session_id,
+        "window.__uishot.waitImages(12000)",
+        Duration::from_secs(14),
+        Some(cancel),
+    )
+    .await;
     let _ = eval_js(
         conn,
         session_id,
@@ -446,8 +475,12 @@ pub(crate) async fn persist_shot(
     let exact_pixel_size = job.exact_pixel_size;
     let format: OutputFormat = job.format;
     let optimize = job.optimize_png;
-    let fallback_w = exact_pixel_size.map(|(w, _)| w).unwrap_or(preset_css_w * scale as u32);
-    let fallback_h = exact_pixel_size.map(|(_, h)| h).unwrap_or(preset_css_h * scale as u32);
+    let fallback_w = exact_pixel_size
+        .map(|(w, _)| w)
+        .unwrap_or(preset_css_w * scale as u32);
+    let fallback_h = exact_pixel_size
+        .map(|(_, h)| h)
+        .unwrap_or(preset_css_h * scale as u32);
     let run_dir = run_dir.to_path_buf();
 
     tokio::task::spawn_blocking(move || -> Result<CapturedShot, CdpError> {
@@ -588,9 +621,30 @@ async fn run_isolated_job(
             .ok_or_else(|| CdpError::Protocol("attachToTarget sem sessionId".into()))?
             .to_string();
 
-        conn.send(Some(&session_id), "Page.enable", json!({}), Duration::from_secs(10), Some(cancel)).await?;
-        conn.send(Some(&session_id), "Runtime.enable", json!({}), Duration::from_secs(10), Some(cancel)).await?;
-        conn.send(Some(&session_id), "Network.enable", json!({}), Duration::from_secs(10), Some(cancel)).await?;
+        conn.send(
+            Some(&session_id),
+            "Page.enable",
+            json!({}),
+            Duration::from_secs(10),
+            Some(cancel),
+        )
+        .await?;
+        conn.send(
+            Some(&session_id),
+            "Runtime.enable",
+            json!({}),
+            Duration::from_secs(10),
+            Some(cancel),
+        )
+        .await?;
+        conn.send(
+            Some(&session_id),
+            "Network.enable",
+            json!({}),
+            Duration::from_secs(10),
+            Some(cancel),
+        )
+        .await?;
         let _ = conn
             .send(
                 Some(&session_id),
@@ -699,7 +753,8 @@ pub async fn capture_batch(
     let total = jobs.len();
     let run_dir = make_run_dir(request.output_dir.as_deref())?;
 
-    let browser_bin = resolve_browser(request.browser_path.as_deref()).ok_or(CdpError::BrowserNotFound)?;
+    let browser_bin =
+        resolve_browser(request.browser_path.as_deref()).ok_or(CdpError::BrowserNotFound)?;
     let browser = BrowserProcess::launch(&browser_bin, None).await?;
     let conn = CdpConnection::connect(&browser.ws_url).await?;
 

@@ -1,8 +1,22 @@
 # uishot
 
-**Capture telas, janelas e fluxos completos em alta definição, com edição, narração, webcam e exportação otimizada em um único app nativo para macOS.**
+[![CI](https://github.com/yanvancelis/uishot/actions/workflows/ci.yml/badge.svg)](https://github.com/yanvancelis/uishot/actions/workflows/ci.yml)
 
-O uishot é um estúdio leve para macOS (e CLI) feito para quem precisa apresentar, revisar ou documentar interfaces sem perder tempo tirando print por print ou abrindo vários editores. Digite um endereço, escolha um servidor `localhost` ou capture uma janela ou tela do seu Mac para gerar prints, vídeos MP4, GIFs animados, legendas e roteiros prontos para portfólios, apresentações, redes sociais, documentação e revisões de design.
+**Capture interfaces de sites e de `localhost` por URL, em lote, em vários dispositivos e nos temas claro e escuro, pelo app nativo para macOS ou pela CLI.**
+
+<!--
+  Espaço reservado para o GIF ou screenshot principal (hero).
+  Adicione o arquivo em docs/images/hero.gif (ou .png) e troque este comentário por:
+  ![uishot capturando uma página em vários dispositivos e temas](docs/images/hero.gif)
+-->
+
+Informe uma URL (ou escolha um servidor `localhost` detectado automaticamente), selecione os dispositivos (celular, tablet, desktop, formatos para redes sociais) e os temas, e o uishot entrega todas as capturas de uma só vez, em PNG ou WebP, prontas em um ZIP. Tudo roda em paralelo sobre um Chromium real, com páginas inteiras, resolução personalizada e abertura de modais antes do print. A mesma engine está disponível na CLI (`uishot capture`), ideal para scripts e rotinas de design e engenharia.
+
+Como complemento, o app para macOS também grava fluxos de navegação em MP4 ou GIF, com edição, narração e webcam, e captura telas e janelas do seu Mac.
+
+## Por que existe
+
+O uishot nasceu de uma necessidade real do autor, [Yan Vancelis](https://github.com/yanvancelis), product designer: gerar capturas das interfaces de sites e de `localhost` em vários dispositivos e temas sem refazer print por print. Começou com o nome **Print Studio** e evoluiu para uma ferramenta nativa. Foi construído com assistência de IA agêntica, com a curadoria de produto e os testes feitos pelo próprio autor. Por isso o código é aberto: qualquer pessoa pode revisar, questionar e melhorar.
 
 ## O que o uishot entrega
 
@@ -50,14 +64,17 @@ Este método coloca o `uishot.app` direto em `Aplicativos`, sem o aviso de quare
 curl -fsSL https://raw.githubusercontent.com/yanvancelis/uishot/main/scripts/install.sh | bash
 ```
 
+O script consulta a última release no GitHub, baixa o `.zip` e confere o SHA-256 contra o `SHA256SUMS.txt` da própria release antes de instalar. Só substitui o app existente depois que o novo foi baixado, verificado e extraído; se qualquer etapa falhar (inclusive a consulta à API do GitHub), ele para com uma mensagem de erro e não altera nada. Para instalar uma versão específica: `bash install.sh v0.3.0`.
+
 ### Download manual em `.zip`
 
 1. Baixe `uishot-vX.Y.Z-macos-arm64.zip` na página de Releases e descompacte.
 2. Mova o `uishot.app` para a pasta **Aplicativos**.
-3. Se preferir liberar a quarentena pelo terminal antes de abrir:
+3. Opcionalmente, confira o SHA-256 do `.zip` com o `SHA256SUMS.txt` da release (`shasum -a 256 uishot-vX.Y.Z-macos-arm64.zip`).
+4. Se preferir liberar a quarentena pelo terminal antes de abrir, remova apenas o atributo de quarentena do Gatekeeper:
 
 ```bash
-xattr -cr /Applications/uishot.app
+xattr -dr com.apple.quarantine /Applications/uishot.app
 open /Applications/uishot.app
 ```
 
@@ -179,7 +196,7 @@ uishot/
 
 ### Build e testes locais
 
-Pré-requisitos: `rustup` (toolchain `stable`) e, no macOS 14+, Swift 6 / Command Line Tools (não exige Xcode completo).
+Pré-requisitos: `rustup` (o CI usa a versão fixada em `.github/workflows/ci.yml`) e, no macOS 14+, Swift 6 / Command Line Tools (não exige Xcode completo).
 
 ```bash
 # Compilar e gerar o app macOS assinado (detecta uishot Local Dev, Developer ID ou ad-hoc)
@@ -190,12 +207,20 @@ open "dist/uishot.app"
 ./scripts/build-macos-dmg.sh
 
 # Executar testes e análise estática
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --exclude uishot-imaging
 cargo test -p uishot-imaging --release
-cargo clippy --workspace --all-targets
+
+# Testes do app macOS (XCTest; precisa dos bindings gerados por scripts/gen-swift-bindings.sh)
+swift test --package-path apps/macos
+
+# Teste do instalador (release falsa em disco, sem rede) e lint dos scripts
+bash scripts/test-install.sh
+shellcheck -x scripts/*.sh
 ```
 
-Os testes ponta a ponta em `crates/uishot-cli/tests/e2e_capture.rs` iniciam um servidor HTTP local e validam captura paralela real, viewport padrão exato, resolução personalizada, abertura de modal via `openSelector`, geração de thumbnail WebP, criação de ZIP e cancelamento via `CancellationToken`.
+Veja [CONTRIBUTING.md](CONTRIBUTING.md) para o fluxo completo de contribuição. Os testes ponta a ponta em `crates/uishot-cli/tests/e2e_capture.rs` iniciam um servidor HTTP local e validam captura paralela real, viewport padrão exato, resolução personalizada, abertura de modal via `openSelector`, geração de thumbnail WebP, criação de ZIP e cancelamento via `CancellationToken`.
 
 ### Métricas medidas (macOS arm64)
 
@@ -205,6 +230,30 @@ Os testes ponta a ponta em `crates/uishot-cli/tests/e2e_capture.rs` iniciam um s
 | Instalador `.dmg` (arm64) | 305 MB | **~7 MB** (UDZO comprimido com arte Retina) |
 | Lote 18 prints 2x full-page (9 presets x 2 temas, thumbnails WebP e ZIP) | sequencial | **5.93 s** (`rust-cdp 4x`) |
 
+## Privacidade
+
+O uishot é *local-first* e **não tem telemetria**: não há contas, analytics nem envio de dados de uso. Capturas, gravações, áudio, webcam, transcrições e sessões ficam no seu Mac, na pasta de biblioteca que você escolher.
+
+A transcrição de narração usa o Apple Speech **somente no dispositivo**. Se o idioma escolhido não estiver disponível para reconhecimento local, o uishot recusa a transcrição e mostra um aviso (em vez de enviar o áudio para servidores da Apple).
+
+O uishot **não é um app 100% offline**. Estes são os acessos de rede que ele faz:
+
+| Quando | Para quê | Destino |
+|---|---|---|
+| Primeira abertura do app (ou `uishot install-browser`) | Baixar uma vez o Chrome for Testing, o motor de captura integrado | `googlechromelabs.github.io` (metadados) e o endereço de download informado por esses metadados, do Google |
+| Periodicamente (a cada 6 horas) e ao clicar em "Verificar agora" | Verificar novas versões; ao atualizar, baixar o pacote e o `SHA256SUMS.txt` | API e releases do GitHub (`api.github.com`, `github.com`). Pode ser desativado em Opções avançadas, "Verificar atualizações automaticamente" |
+| A cada captura ou preview | Carregar os sites que você mandou capturar, incluindo os recursos que essas páginas pedem (e, no mapeamento de rotas, outras páginas do mesmo site) | O site informado, visto pelo Chromium como em qualquer navegador |
+| Detecção de servidores locais | Procurar servidores de desenvolvimento | Somente `127.0.0.1` (sua própria máquina) |
+| Instalação pelo terminal (`install.sh`) | Baixar a release e o `SHA256SUMS.txt` | API e releases do GitHub |
+
+As permissões do macOS (Gravação de Tela, Câmera, Microfone, Reconhecimento de Fala) só são pedidas quando você usa o recurso correspondente.
+
 ## Licença
 
-Este projeto é distribuído sob a licença **GNU General Public License v3.0 (GPL-3.0-or-later)**. Veja o arquivo [LICENSE](LICENSE) para o texto completo.
+Este projeto é distribuído sob a licença **GNU General Public License v3.0 ou posterior (GPL-3.0-or-later)**. Veja o arquivo [LICENSE](LICENSE) para o texto completo.
+
+O uishot é fornecido **"no estado em que se encontra" (AS IS), sem garantia de qualquer tipo**. Em espírito, conforme as seções 15 e 16 da GPL: não há garantia além da exigida por lei, e, na extensão máxima permitida, os autores e detentores dos direitos não respondem por danos decorrentes do uso ou da impossibilidade de uso do programa. O texto vinculante é o do [LICENSE](LICENSE) (em inglês).
+
+## Contribuindo e segurança
+
+Contribuições são bem-vindas: veja [CONTRIBUTING.md](CONTRIBUTING.md). Para reportar vulnerabilidades de forma responsável, veja [SECURITY.md](SECURITY.md).

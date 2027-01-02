@@ -74,8 +74,8 @@ pub fn generate_thumbnail_webp(png_bytes: &[u8], max_width: u32) -> Result<Vec<u
 
     let mut dst_image = fr::images::Image::new(dst_w, dst_h, fr::PixelType::U8x4);
     let mut resizer = fr::Resizer::new();
-    let options = fr::ResizeOptions::new()
-        .resize_alg(fr::ResizeAlg::Convolution(fr::FilterType::CatmullRom));
+    let options =
+        fr::ResizeOptions::new().resize_alg(fr::ResizeAlg::Convolution(fr::FilterType::CatmullRom));
     resizer
         .resize(&src_image, &mut dst_image, &options)
         .map_err(|e| ImagingError::Resize(e.to_string()))?;
@@ -89,7 +89,11 @@ pub fn generate_thumbnail_webp(png_bytes: &[u8], max_width: u32) -> Result<Vec<u
 
 /// Garante que o PNG final tenha exatamente `(target_w, target_h)` pixels.
 /// Fast-path zero-custo quando as dimensões já conferem (caso comum).
-pub fn fit_exact_png(png_bytes: &[u8], target_w: u32, target_h: u32) -> Result<Vec<u8>, ImagingError> {
+pub fn fit_exact_png(
+    png_bytes: &[u8],
+    target_w: u32,
+    target_h: u32,
+) -> Result<Vec<u8>, ImagingError> {
     if read_png_dimensions(png_bytes) == Some((target_w, target_h)) {
         return Ok(png_bytes.to_vec());
     }
@@ -104,18 +108,23 @@ pub fn fit_exact_png(png_bytes: &[u8], target_w: u32, target_h: u32) -> Result<V
         return Ok(png_bytes.to_vec());
     }
 
-    let src_image = fr::images::Image::from_vec_u8(src_w, src_h, img.into_raw(), fr::PixelType::U8x4)
-        .map_err(|e| ImagingError::Resize(e.to_string()))?;
-    let mut dst_image = fr::images::Image::new(target_w.max(1), target_h.max(1), fr::PixelType::U8x4);
+    let src_image =
+        fr::images::Image::from_vec_u8(src_w, src_h, img.into_raw(), fr::PixelType::U8x4)
+            .map_err(|e| ImagingError::Resize(e.to_string()))?;
+    let mut dst_image =
+        fr::images::Image::new(target_w.max(1), target_h.max(1), fr::PixelType::U8x4);
     let mut resizer = fr::Resizer::new();
-    let options = fr::ResizeOptions::new()
-        .resize_alg(fr::ResizeAlg::Convolution(fr::FilterType::CatmullRom));
+    let options =
+        fr::ResizeOptions::new().resize_alg(fr::ResizeAlg::Convolution(fr::FilterType::CatmullRom));
     resizer
         .resize(&src_image, &mut dst_image, &options)
         .map_err(|e| ImagingError::Resize(e.to_string()))?;
 
-    let resized = image::RgbaImage::from_raw(target_w.max(1), target_h.max(1), dst_image.into_vec())
-        .ok_or_else(|| ImagingError::Resize("Falha ao criar RgbaImage redimensionada".into()))?;
+    let resized =
+        image::RgbaImage::from_raw(target_w.max(1), target_h.max(1), dst_image.into_vec())
+            .ok_or_else(|| {
+                ImagingError::Resize("Falha ao criar RgbaImage redimensionada".into())
+            })?;
     let mut out = Cursor::new(Vec::new());
     image::DynamicImage::ImageRgba8(resized).write_to(&mut out, ImageFormat::Png)?;
     Ok(out.into_inner())

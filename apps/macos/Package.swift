@@ -41,5 +41,13 @@ let package = Package(
                 .linkedFramework("ScreenCaptureKit")
             ]
         ),
+        .testTarget(
+            name: "UishotAppTests",
+            dependencies: ["UishotApp"],
+            path: "Tests/UishotAppTests",
+            swiftSettings: [
+                .unsafeFlags(["-swift-version", "5"])
+            ]
+        ),
     ]
 )

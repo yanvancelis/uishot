@@ -101,11 +101,26 @@ pub fn discover_all_browsers() -> Vec<BrowserBinary> {
     #[cfg(target_os = "macos")]
     {
         let apps: [(&str, &str); 9] = [
-            ("Google Chrome", "Google Chrome.app/Contents/MacOS/Google Chrome"),
-            ("Google Chrome Canary", "Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary"),
-            ("Microsoft Edge", "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
-            ("Microsoft Edge Beta", "Microsoft Edge Beta.app/Contents/MacOS/Microsoft Edge Beta"),
-            ("Brave Browser", "Brave Browser.app/Contents/MacOS/Brave Browser"),
+            (
+                "Google Chrome",
+                "Google Chrome.app/Contents/MacOS/Google Chrome",
+            ),
+            (
+                "Google Chrome Canary",
+                "Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+            ),
+            (
+                "Microsoft Edge",
+                "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            ),
+            (
+                "Microsoft Edge Beta",
+                "Microsoft Edge Beta.app/Contents/MacOS/Microsoft Edge Beta",
+            ),
+            (
+                "Brave Browser",
+                "Brave Browser.app/Contents/MacOS/Brave Browser",
+            ),
             ("Arc", "Arc.app/Contents/MacOS/Arc"),
             ("Vivaldi", "Vivaldi.app/Contents/MacOS/Vivaldi"),
             ("Opera", "Opera.app/Contents/MacOS/Opera"),
@@ -168,7 +183,10 @@ pub fn discover_all_browsers() -> Vec<BrowserBinary> {
         let candidates: [(&str, &str); 7] = [
             ("Microsoft Edge", r"Microsoft\Edge\Application\msedge.exe"),
             ("Google Chrome", r"Google\Chrome\Application\chrome.exe"),
-            ("Brave Browser", r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+            (
+                "Brave Browser",
+                r"BraveSoftware\Brave-Browser\Application\brave.exe",
+            ),
             ("Vivaldi", r"Vivaldi\Application\vivaldi.exe"),
             ("Opera", r"Programs\Opera\opera.exe"),
             ("Opera", r"Opera\opera.exe"),
@@ -289,10 +307,9 @@ pub fn resolve_browser(preferred: Option<&Path>) -> Option<BrowserBinary> {
     if let Some(path) = preferred {
         if path.is_file() {
             let target_canon = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-            if let Some(found) = discover_all_browsers()
-                .into_iter()
-                .find(|b| fs::canonicalize(&b.path).unwrap_or_else(|_| b.path.clone()) == target_canon)
-            {
+            if let Some(found) = discover_all_browsers().into_iter().find(|b| {
+                fs::canonicalize(&b.path).unwrap_or_else(|_| b.path.clone()) == target_canon
+            }) {
                 return Some(found);
             }
             return Some(BrowserBinary {
@@ -406,7 +423,11 @@ pub fn probe_browser_version(binary: &BrowserBinary) -> Option<String> {
             return None;
         }
         let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if text.is_empty() { None } else { Some(text) }
+        if text.is_empty() {
+            None
+        } else {
+            Some(text)
+        }
     }
 }
 
@@ -438,7 +459,11 @@ fn read_plist_key_with_plutil(plist_path: &Path, key: &str) -> Option<String> {
         return None;
     }
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if text.is_empty() { None } else { Some(text) }
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -516,9 +541,9 @@ impl BrowserProcess {
             cmd.creation_flags(0x0800_0000);
         }
 
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| CdpError::Launch(format!("Falha ao iniciar {}: {e}", binary.path.display())))?;
+        let mut child = cmd.spawn().map_err(|e| {
+            CdpError::Launch(format!("Falha ao iniciar {}: {e}", binary.path.display()))
+        })?;
 
         let stderr = child
             .stderr
@@ -527,9 +552,15 @@ impl BrowserProcess {
 
         let (ws_url, mut lines) = tokio::time::timeout(Duration::from_secs(15), async move {
             let mut reader = BufReader::new(stderr).lines();
-            while let Some(line) = reader.next_line().await.map_err(|e| CdpError::Launch(e.to_string()))? {
+            while let Some(line) = reader
+                .next_line()
+                .await
+                .map_err(|e| CdpError::Launch(e.to_string()))?
+            {
                 if let Some(pos) = line.find("DevTools listening on ") {
-                    let url = line[pos + "DevTools listening on ".len()..].trim().to_string();
+                    let url = line[pos + "DevTools listening on ".len()..]
+                        .trim()
+                        .to_string();
                     if url.starts_with("ws://") || url.starts_with("wss://") {
                         return Ok((url, reader));
                     }
@@ -543,9 +574,8 @@ impl BrowserProcess {
         .map_err(|_| CdpError::Launch("Timeout aguardando DevTools listening URL".into()))??;
 
         // Mantém o pipe de stderr aberto e drenado para evitar SIGPIPE no Chromium.
-        let stderr_drain = tokio::spawn(async move {
-            while let Ok(Some(_)) = lines.next_line().await {}
-        });
+        let stderr_drain =
+            tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
 
         Ok(Self {
             child,
