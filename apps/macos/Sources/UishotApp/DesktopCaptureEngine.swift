@@ -709,12 +709,14 @@ enum DesktopStillCapture {
 final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let stateLock = NSLock()
     private let sampleQueue = DispatchQueue(label: "com.uishot.desktop.stream", qos: .userInteractive)
+    private let audioSampleQueue = DispatchQueue(label: "com.uishot.desktop.audio", qos: .userInitiated)
     private let ciContext = CIContext(options: [
         .useSoftwareRenderer: false,
         .workingColorSpace: CGColorSpace(name: CGColorSpace.displayP3) as Any
     ])
 
     private var stream: SCStream?
+    private var systemAudioWriter: SystemAudioSampleWriter?
     private var currentTarget: DesktopCaptureTarget?
     private var currentLogicalSize: CGSize = CGSize(width: 1280, height: 800)
     private var currentNativeScale: CGFloat = 2.0
@@ -728,10 +730,14 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
         fps: Int,
         showsCursor: Bool,
         includeWindowShadow: Bool,
+        capturesAudio: Bool = false,
+        systemAudioOutputURL: URL? = nil,
+        onSystemAudioLevel: (@Sendable (Float) -> Void)? = nil,
+        onSystemAudioWarning: (@Sendable (String) -> Void)? = nil,
         onFrame: @escaping @Sendable (CGImage, CGSize) -> Void,
         onStopped: @escaping @Sendable (Error?) -> Void
     ) async throws {
-        await stop()
+        _ = await stop()
 
         let content: SCShareableContent
         do {
@@ -773,20 +779,45 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
             self.currentNativeScale = nativeScale
         }
 
+        var wantsAudio = capturesAudio && systemAudioOutputURL != nil
+        var activeAudioWriter: SystemAudioSampleWriter?
+        if wantsAudio, let audioURL = systemAudioOutputURL {
+            let writer = SystemAudioSampleWriter()
+            do {
+                try writer.start(outputURL: audioURL, onLevel: onSystemAudioLevel)
+                activeAudioWriter = writer
+            } catch {
+                wantsAudio = false
+                onSystemAudioWarning?("Não foi possível iniciar o áudio do sistema (\(error.localizedDescription)). A gravação continuou sem o som do sistema.")
+            }
+        }
+
         let config = makeStreamConfig(
             logicalSize: logicalSize,
             nativeScale: nativeScale,
             maxWidth: maxWidth,
             fps: fps,
             showsCursor: showsCursor,
-            includeWindowShadow: includeWindowShadow
+            includeWindowShadow: includeWindowShadow,
+            capturesAudio: wantsAudio
         )
 
         let newStream = SCStream(filter: filter, configuration: config, delegate: self)
         try newStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
+        if wantsAudio {
+            do {
+                try newStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioSampleQueue)
+            } catch {
+                wantsAudio = false
+                _ = await activeAudioWriter?.finish()
+                activeAudioWriter = nil
+                onSystemAudioWarning?("Áudio do sistema indisponível neste dispositivo. A gravação continuou apenas com o vídeo.")
+            }
+        }
 
         stateLock.withLock {
             self.stream = newStream
+            self.systemAudioWriter = activeAudioWriter
             self.currentTarget = target
             self.currentLogicalSize = logicalSize
             self.onFrame = onFrame
@@ -797,13 +828,68 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
         do {
             try await newStream.startCapture()
         } catch {
+            let nsErr = error as NSError
+            if nsErr.domain == SCStreamErrorDomain && nsErr.code == SCStreamError.userDeclined.rawValue {
+                _ = await activeAudioWriter?.finish()
+                stateLock.withLock {
+                    self.stream = nil
+                    self.systemAudioWriter = nil
+                    self.onFrame = nil
+                    self.onStopped = nil
+                }
+                throw DesktopCaptureError.permissionDenied
+            }
+
+            if wantsAudio {
+                _ = await activeAudioWriter?.finish()
+                let fallbackConfig = makeStreamConfig(
+                    logicalSize: logicalSize,
+                    nativeScale: nativeScale,
+                    maxWidth: maxWidth,
+                    fps: fps,
+                    showsCursor: showsCursor,
+                    includeWindowShadow: includeWindowShadow,
+                    capturesAudio: false
+                )
+                let fallbackStream = SCStream(filter: filter, configuration: fallbackConfig, delegate: self)
+                try fallbackStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
+                stateLock.withLock {
+                    self.stream = fallbackStream
+                    self.systemAudioWriter = nil
+                    self.currentTarget = target
+                    self.currentLogicalSize = logicalSize
+                    self.onFrame = onFrame
+                    self.onStopped = onStopped
+                    self.isStopping = false
+                }
+                do {
+                    try await fallbackStream.startCapture()
+                    onSystemAudioWarning?("Não foi possível gravar o áudio do sistema (\(error.localizedDescription)). A gravação continuou sem o som do sistema.")
+                    return
+                } catch let fallbackError {
+                    stateLock.withLock {
+                        self.stream = nil
+                        self.systemAudioWriter = nil
+                        self.onFrame = nil
+                        self.onStopped = nil
+                    }
+                    throw DesktopCaptureError.captureFailed(fallbackError.localizedDescription)
+                }
+            }
+
             stateLock.withLock {
                 self.stream = nil
+                self.systemAudioWriter = nil
                 self.onFrame = nil
                 self.onStopped = nil
             }
             throw DesktopCaptureError.captureFailed(error.localizedDescription)
         }
+    }
+
+    func setSystemAudioMuted(_ muted: Bool) {
+        let writer = stateLock.withLock { self.systemAudioWriter }
+        writer?.setMuted(muted)
     }
 
     func update(
@@ -839,19 +925,24 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
         try? await activeStream.updateConfiguration(config)
     }
 
-    func stop() async {
-        let activeStream = stateLock.withLock { () -> SCStream? in
+    @discardableResult
+    func stop() async -> URL? {
+        let (activeStream, audioWriter) = stateLock.withLock { () -> (SCStream?, SystemAudioSampleWriter?) in
             let s = self.stream
+            let w = self.systemAudioWriter
             self.stream = nil
+            self.systemAudioWriter = nil
             self.onFrame = nil
             self.onStopped = nil
             self.currentTarget = nil
             self.isStopping = true
-            return s
+            return (s, w)
         }
 
-        guard let activeStream else { return }
-        try? await activeStream.stopCapture()
+        if let activeStream {
+            try? await activeStream.stopCapture()
+        }
+        return await audioWriter?.finish()
     }
 
     private func makeStreamConfig(
@@ -860,7 +951,8 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
         maxWidth: Int,
         fps: Int,
         showsCursor: Bool,
-        includeWindowShadow: Bool
+        includeWindowShadow: Bool,
+        capturesAudio: Bool = false
     ) -> SCStreamConfiguration {
         let config = SCStreamConfiguration()
         let baseW = max(2, logicalSize.width)
@@ -886,7 +978,12 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
         config.colorSpaceName = CGColorSpace.displayP3
         config.preservesAspectRatio = true
         config.showsCursor = showsCursor
-        config.capturesAudio = false
+        config.capturesAudio = capturesAudio
+        config.excludesCurrentProcessAudio = true
+        if capturesAudio {
+            config.sampleRate = 48_000
+            config.channelCount = 2
+        }
         config.ignoreShadowsSingleWindow = !includeWindowShadow
         config.ignoreShadowsDisplay = false
         config.queueDepth = 4
@@ -894,6 +991,11 @@ final class DesktopLiveStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate,
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        if type == .audio {
+            let writer = stateLock.withLock { self.systemAudioWriter }
+            writer?.append(sampleBuffer)
+            return
+        }
         guard type == .screen else { return }
         guard CMSampleBufferIsValid(sampleBuffer) else { return }
 

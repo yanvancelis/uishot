@@ -188,6 +188,7 @@ final class StudioViewModel {
     private static let preferredBrowserDefaultsKey = "preferredBrowserPath"
     private static let autoCheckUpdatesDefaultsKey = "autoCheckUpdates"
     private static let selectedMicDefaultsKey = "selectedMicId"
+    private static let systemAudioEnabledDefaultsKey = "desktopSystemAudioEnabled"
     private static let selectedCameraDefaultsKey = "selectedCameraId"
     private static let webcamAutoFramingDefaultsKey = "webcamAutoFramingEnabled"
     private static let recordingQualityDefaultsKey = "recordingQuality"
@@ -353,6 +354,7 @@ final class StudioViewModel {
     var activeFlowExportPreset: FlowExportPreset = .retina
     var activeAutoZoomSegments: [AutoZoomSegment] = []
     var activeAutoZoomConfig: AutoZoomConfig = AutoZoomConfig()
+    var activeAudioMixConfig: AudioMixConfig = AudioMixConfig()
     var customPurposePresets: [PurposePreset] = []
 
     var purposePresets: [PurposePreset] {
@@ -406,6 +408,11 @@ final class StudioViewModel {
     var isAudioRecordingActive: Bool = false
     var isRecordingMicMuted: Bool = false
     var micWarning: String?
+    var isSystemAudioEnabled: Bool = false
+    var systemAudioLevel: Float = 0
+    var isSystemAudioRecordingActive: Bool = false
+    var isRecordingSystemAudioMuted: Bool = false
+    var systemAudioWarning: String?
     var transcriptLocale: TranscriptLocale = .ptBR
     private var audioRecorder: FlowAudioRecorder?
 
@@ -563,6 +570,7 @@ final class StudioViewModel {
             self.recordingQuality = parsedQuality
         }
         self.isWebcamAutoFramingEnabled = UserDefaults.standard.bool(forKey: Self.webcamAutoFramingDefaultsKey)
+        self.isSystemAudioEnabled = UserDefaults.standard.bool(forKey: Self.systemAudioEnabledDefaultsKey)
         self.customPurposePresets = PurposePresetStore.loadCustomPresets()
 
         if !self.showProjectsFolderOnboarding {
@@ -646,6 +654,21 @@ final class StudioViewModel {
                 lastNonEmptyMicId = selectedMicId
             }
             selectMic(id: "")
+        }
+    }
+
+    func setSystemAudioEnabled(_ enabled: Bool) {
+        isSystemAudioEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.systemAudioEnabledDefaultsKey)
+    }
+
+    func toggleRecordingSystemAudioMute() {
+        guard isRecordingFlow, isSystemAudioEnabled else { return }
+        isRecordingSystemAudioMuted.toggle()
+        desktopStream.setSystemAudioMuted(isRecordingSystemAudioMuted)
+        isSystemAudioRecordingActive = !isRecordingSystemAudioMuted
+        if isRecordingSystemAudioMuted {
+            systemAudioLevel = 0
         }
     }
 
@@ -1503,6 +1526,10 @@ final class StudioViewModel {
         micInputLevel = 0
         isAudioRecordingActive = false
         isRecordingMicMuted = false
+        systemAudioWarning = nil
+        systemAudioLevel = 0
+        isSystemAudioRecordingActive = false
+        isRecordingSystemAudioMuted = false
         cameraWarning = nil
         refreshPagePrimaryColors()
 
@@ -1861,6 +1888,7 @@ final class StudioViewModel {
                 self.lastRecordedFlow = session
                 self.activeAutoZoomSegments = []
                 self.activeAutoZoomConfig = AutoZoomConfig()
+                self.activeAudioMixConfig = AudioMixConfig()
                 self.showFlowReviewSheet = true
                 self.autoSaveNewRecording(session)
             }
@@ -1887,6 +1915,7 @@ final class StudioViewModel {
             lastRecordedFlow = session
             activeAutoZoomSegments = []
             activeAutoZoomConfig = AutoZoomConfig()
+            activeAudioMixConfig = AudioMixConfig()
             showFlowReviewSheet = true
             autoSaveNewRecording(session)
         }
@@ -2104,6 +2133,7 @@ final class StudioViewModel {
         let ptrConfig = pointerConfig
         let camConfig = webcamConfig
         let preset = recordingQuality.defaultExportPreset
+        let mixConfig = activeAudioMixConfig
         activeFlowExportPreset = preset
 
         Task.detached { [weak self] in
@@ -2113,6 +2143,7 @@ final class StudioViewModel {
                     pointerConfig: ptrConfig,
                     webcamConfig: camConfig,
                     exportPreset: preset,
+                    audioMixConfig: mixConfig,
                     in: takesDir
                 )
                 await MainActor.run { [weak self] in
@@ -2121,6 +2152,9 @@ final class StudioViewModel {
                         current.projectFolderURL = result.folderURL
                         if let persistedAudio = result.persistedAudioURL {
                             current.audioURL = persistedAudio
+                        }
+                        if let persistedSysAudio = result.persistedSystemAudioURL {
+                            current.systemAudioURL = persistedSysAudio
                         }
                         self.lastRecordedFlow = current
                     }
@@ -2147,7 +2181,8 @@ final class StudioViewModel {
         transcript: [TranscriptSegment],
         exportPreset: FlowExportPreset,
         autoZoomSegments: [AutoZoomSegment]? = nil,
-        autoZoomConfig: AutoZoomConfig? = nil
+        autoZoomConfig: AutoZoomConfig? = nil,
+        audioMixConfig: AudioMixConfig? = nil
     ) {
         guard var current = lastRecordedFlow else { return }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2164,6 +2199,9 @@ final class StudioViewModel {
         if let autoZoomConfig {
             activeAutoZoomConfig = autoZoomConfig
         }
+        if let audioMixConfig {
+            activeAudioMixConfig = audioMixConfig
+        }
 
         guard let folderURL = current.projectFolderURL else { return }
         let finalName = current.name
@@ -2171,6 +2209,7 @@ final class StudioViewModel {
         let camConfig = webcamConfig
         let savedZooms = activeAutoZoomSegments
         let savedZoomCfg = activeAutoZoomConfig
+        let savedAudioMix = activeAudioMixConfig
 
         Task.detached { [weak self] in
             guard let result = try? FlowProjectStore.updateTakeMetadata(
@@ -2182,7 +2221,8 @@ final class StudioViewModel {
                 webcamConfig: camConfig,
                 exportPreset: exportPreset,
                 autoZoomSegments: savedZooms,
-                autoZoomConfig: savedZoomCfg
+                autoZoomConfig: savedZoomCfg,
+                audioMixConfig: savedAudioMix
             ) else { return }
             await MainActor.run { [weak self] in
                 guard let self else { return }
@@ -2190,6 +2230,9 @@ final class StudioViewModel {
                     current.projectFolderURL = result.newFolderURL
                     if let newAudio = result.newAudioURL {
                         current.audioURL = newAudio
+                    }
+                    if let newSysAudio = result.newSystemAudioURL {
+                        current.systemAudioURL = newSysAudio
                     }
                     self.lastRecordedFlow = current
                 }
@@ -2250,6 +2293,11 @@ final class StudioViewModel {
                        audioPath.hasPrefix(oldFolderPath) {
                         let audioSuffix = String(audioPath.dropFirst(oldFolderPath.count))
                         flow.audioURL = URL(fileURLWithPath: newBase + audioSuffix)
+                    }
+                    if let sysPath = flow.systemAudioURL?.standardizedFileURL.path,
+                       sysPath.hasPrefix(oldFolderPath) {
+                        let sysSuffix = String(sysPath.dropFirst(oldFolderPath.count))
+                        flow.systemAudioURL = URL(fileURLWithPath: newBase + sysSuffix)
                     }
                     self.lastRecordedFlow = flow
                 }
@@ -2335,6 +2383,9 @@ final class StudioViewModel {
                     if let newAudio = result.newAudioURL {
                         current.audioURL = newAudio
                     }
+                    if let newSysAudio = result.newSystemAudioURL {
+                        current.systemAudioURL = newSysAudio
+                    }
                     self.lastRecordedFlow = current
                 }
                 for sIdx in self.sessions.indices {
@@ -2379,6 +2430,7 @@ final class StudioViewModel {
                     self.activeFlowExportPreset = loaded.exportPreset
                     self.activeAutoZoomSegments = loaded.autoZoomSegments
                     self.activeAutoZoomConfig = loaded.autoZoomConfig
+                    self.activeAudioMixConfig = loaded.audioMixConfig
                     self.lastRecordedFlow = loaded.session
                     self.showFlowReviewSheet = true
                     self.syncCameraPreviewState()
@@ -2499,7 +2551,8 @@ final class StudioViewModel {
                         webcamConfig: loaded.webcamConfig,
                         subtitles: loaded.session.transcript,
                         includeSubtitles: !loaded.session.transcript.isEmpty,
-                        includeAudio: loaded.session.audioURL != nil,
+                        includeAudio: loaded.session.hasAnyAudio,
+                        audioMixConfig: loaded.audioMixConfig,
                         maxWidth: maxW,
                         fps: loaded.exportPreset.mp4Fps,
                         bitrate: min(loaded.exportPreset.mp4Bitrate, 3_200_000),
@@ -4099,6 +4152,10 @@ final class StudioViewModel {
         micInputLevel = 0
         isAudioRecordingActive = false
         isRecordingMicMuted = false
+        systemAudioWarning = nil
+        systemAudioLevel = 0
+        isSystemAudioRecordingActive = false
+        isRecordingSystemAudioMuted = false
         cameraWarning = nil
         desktopRecordingStartedFromHUD = isDesktopFloatingHUDVisible
 
@@ -4155,6 +4212,13 @@ final class StudioViewModel {
         let includeShadow = desktopIncludeWindowShadow
         let targetUrl = "desktop://\(target.displayLabelForSession)"
         let streamRef = desktopStream
+        let wantsSystemAudio = isSystemAudioEnabled
+        let systemAudioURL = wantsSystemAudio
+            ? sessionDirectory.appendingPathComponent("flow-system-audio-\(UUID().uuidString).m4a")
+            : nil
+        if wantsSystemAudio {
+            isSystemAudioRecordingActive = true
+        }
 
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -4165,6 +4229,20 @@ final class StudioViewModel {
                     fps: targetFps,
                     showsCursor: showsCursor,
                     includeWindowShadow: includeShadow,
+                    capturesAudio: wantsSystemAudio,
+                    systemAudioOutputURL: systemAudioURL,
+                    onSystemAudioLevel: { [weak self] level in
+                        Task { @MainActor [weak self] in
+                            self?.systemAudioLevel = level
+                        }
+                    },
+                    onSystemAudioWarning: { [weak self] msg in
+                        Task { @MainActor [weak self] in
+                            self?.systemAudioWarning = msg
+                            self?.isSystemAudioRecordingActive = false
+                            self?.systemAudioLevel = 0
+                        }
+                    },
                     onFrame: { [weak self] cgImage, logicalSize in
                         guard let self else { return }
                         let now = ProcessInfo.processInfo.systemUptime
@@ -4324,6 +4402,9 @@ final class StudioViewModel {
         isRecordingFlow = false
         isAudioRecordingActive = false
         isRecordingMicMuted = false
+        isSystemAudioRecordingActive = false
+        isRecordingSystemAudioMuted = false
+        systemAudioLevel = 0
         isWebcamActive = false
         liveWebcamImage = nil
         micInputLevel = 0
@@ -4341,9 +4422,6 @@ final class StudioViewModel {
 
         let streamRef = desktopStream
         isDesktopStreamActive = false
-        Task {
-            await streamRef.stop()
-        }
 
         let startedAt = recordingStartedAtDate
         let logicalSize = desktopPreviewLogicalSize
@@ -4362,7 +4440,7 @@ final class StudioViewModel {
         let takeId = UUID()
         let takeName = defaultTakeName(for: baseUrl)
 
-        let finalize: @MainActor (URL?) -> Void = { [weak self] savedAudioURL in
+        let finalize: @MainActor (URL?, URL?) -> Void = { [weak self] savedAudioURL, savedSystemAudioURL in
             guard let self else { return }
             let session = RecordedFlowSession(
                 id: takeId,
@@ -4376,6 +4454,7 @@ final class StudioViewModel {
                 presetId: presetId,
                 pageColors: colors,
                 audioURL: savedAudioURL,
+                systemAudioURL: savedSystemAudioURL,
                 transcript: [],
                 pageFrames: frames,
                 cameraFrames: camFrames,
@@ -4386,19 +4465,22 @@ final class StudioViewModel {
             self.lastRecordedFlow = session
             self.activeAutoZoomSegments = []
             self.activeAutoZoomConfig = AutoZoomConfig()
+            self.activeAudioMixConfig = AudioMixConfig()
             if !frames.isEmpty {
                 self.showFlowReviewSheet = true
                 self.autoSaveNewRecording(session)
             }
         }
 
-        if let recorder {
-            Task { @MainActor in
-                let savedAudioURL = await recorder.stop()
-                finalize(savedAudioURL)
+        Task { @MainActor in
+            let savedSystemAudioURL = await streamRef.stop()
+            let savedMicURL: URL?
+            if let recorder {
+                savedMicURL = await recorder.stop()
+            } else {
+                savedMicURL = nil
             }
-        } else {
-            finalize(nil)
+            finalize(savedMicURL, savedSystemAudioURL)
         }
     }
 

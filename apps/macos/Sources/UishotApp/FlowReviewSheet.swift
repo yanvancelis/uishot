@@ -365,12 +365,14 @@ struct FlowReviewSheet: View {
     @State private var exportError: String?
 
     @State private var includeAudioInExport: Bool = true
+    @State private var audioMixConfig = AudioMixConfig()
     @State private var includeSubtitlesInExport: Bool = true
     @State private var transcriptSegments: [TranscriptSegment] = []
     @State private var isTranscribing: Bool = false
     @State private var transcriptError: String?
     @State private var copyFeedbackText: String?
     @State private var audioPlayer: AVAudioPlayer?
+    @State private var systemAudioPlayer: AVAudioPlayer?
     @State private var isAudioOnlyPlaying: Bool = false
     @State private var audioOnlyTime: TimeInterval = 0
     @State private var audioOnlyTimerTask: Task<Void, Never>?
@@ -397,6 +399,7 @@ struct FlowReviewSheet: View {
     @State private var activeViewerTool: ViewerEditTool = .none
     @State private var timelineZoom: CGFloat = 1.0
     @State private var waveformPeaks: [Float] = []
+    @State private var systemWaveformPeaks: [Float] = []
     @State private var filmstripThumbs: [NSImage] = []
     @State private var webcamThumbs: [NSImage] = []
     @State private var cutFeedbackText: String?
@@ -609,7 +612,8 @@ struct FlowReviewSheet: View {
                 transcript: transcriptSegments,
                 exportPreset: exportPreset,
                 autoZoomSegments: autoZoomSegments,
-                autoZoomConfig: autoZoomConfig
+                autoZoomConfig: autoZoomConfig,
+                audioMixConfig: audioMixConfig
             )
             syncHeaderMeta()
         }
@@ -690,7 +694,8 @@ struct FlowReviewSheet: View {
                 transcript: transcriptSegments,
                 exportPreset: exportPreset,
                 autoZoomSegments: autoZoomSegments,
-                autoZoomConfig: autoZoomConfig
+                autoZoomConfig: autoZoomConfig,
+                audioMixConfig: audioMixConfig
             )
         }
         stopStepsPlayback()
@@ -754,10 +759,13 @@ struct FlowReviewSheet: View {
         activeViewerTool = .none
         timelineZoom = 1.0
         waveformPeaks = []
+        systemWaveformPeaks = []
         filmstripThumbs = []
         webcamThumbs = []
         cutFeedbackText = nil
         cutInspectorCategory = .pointer
+        audioMixConfig = vm.activeAudioMixConfig
+        includeAudioInExport = audioMixConfig.includeMic || audioMixConfig.includeSystemAudio
         autoZoomConfig = vm.activeAutoZoomConfig
         selectedAutoZoomId = nil
         editingAutoZoomId = nil
@@ -797,12 +805,17 @@ struct FlowReviewSheet: View {
                     if let audioURL = sessionSnapshot.audioURL {
                         peaks = await FlowAudioWaveform.extractPeaks(from: audioURL, barCount: 200)
                     }
-                    return (screenThumbs, camThumbs, peaks)
+                    var sysPeaks: [Float] = []
+                    if let sysURL = sessionSnapshot.systemAudioURL {
+                        sysPeaks = await FlowAudioWaveform.extractPeaks(from: sysURL, barCount: 200)
+                    }
+                    return (screenThumbs, camThumbs, peaks, sysPeaks)
                 }.value
                 guard !Task.isCancelled else { return }
                 self.filmstripThumbs = loaded.0.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
                 self.webcamThumbs = loaded.1.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
                 self.waveformPeaks = loaded.2
+                self.systemWaveformPeaks = loaded.3
             }
         }
 
@@ -842,7 +855,7 @@ struct FlowReviewSheet: View {
         stopStepsPlayback()
         stopAudioOnlyPlayback()
         isPlaying = false
-        audioPlayer?.pause()
+        pauseAllVideoAudio()
 
         switch newTab {
         case .edit:
@@ -1017,7 +1030,7 @@ struct FlowReviewSheet: View {
                 switch newSelection {
                 case .savedExport:
                     isPlaying = false
-                    audioPlayer?.pause()
+                    pauseAllVideoAudio()
                 case .main:
                     playhead = activeTrimRange.lowerBound
                     isPlaying = true
@@ -1166,17 +1179,21 @@ struct FlowReviewSheet: View {
                     screenThumbs: filmstripThumbs,
                     webcamThumbs: webcamThumbs,
                     waveformPeaks: waveformPeaks,
+                    systemWaveformPeaks: systemWaveformPeaks,
                     hasWebcam: !session.cameraFrames.isEmpty,
                     hasAudio: session.audioURL != nil,
+                    hasSystemAudio: session.systemAudioURL != nil,
                     isPointerVisible: vm.pointerConfig.style != .hidden,
                     isWebcamVisible: vm.webcamConfig.isVisible,
-                    isAudioEnabled: includeAudioInExport,
+                    isAudioEnabled: audioMixConfig.includeMic,
+                    isSystemAudioEnabled: audioMixConfig.includeSystemAudio,
                     steps: stepsDraft,
                     autoZoomSegments: autoZoomSegments,
                     selectedAutoZoomId: selectedAutoZoomId,
                     onTogglePointer: togglePointerTrack,
                     onToggleWebcam: toggleWebcamTrack,
                     onToggleAudio: toggleAudioTrack,
+                    onToggleSystemAudio: toggleSystemAudioTrack,
                     onSelectSegment: { segId in
                         selectedSegmentId = segId
                     },
@@ -1187,7 +1204,7 @@ struct FlowReviewSheet: View {
                         selectedAutoZoomId = zoomId
                         if let z = autoZoomSegments.first(where: { $0.id == zoomId }) {
                             playhead = (z.start + z.end) * 0.5
-                            audioPlayer?.currentTime = min(max(0, playhead), audioPlayer?.duration ?? 0)
+                            seekAllVideoAudio(to: playhead)
                         }
                     },
                     onToggleAcceptAutoZoom: { zoomId in
@@ -1201,12 +1218,10 @@ struct FlowReviewSheet: View {
                     },
                     onScrubStart: {
                         isPlaying = false
-                        audioPlayer?.pause()
+                        pauseAllVideoAudio()
                     },
                     onScrubEnd: { finalTime in
-                        if let player = audioPlayer {
-                            player.currentTime = min(max(0, finalTime), player.duration)
-                        }
+                        seekAllVideoAudio(to: finalTime)
                     }
                 )
                 .padding(.horizontal, 20)
@@ -1304,7 +1319,7 @@ struct FlowReviewSheet: View {
                 Button {
                     let target = activeKeptSegments.first?.lowerBound ?? 0
                     playhead = target
-                    audioPlayer?.currentTime = min(max(0, target), audioPlayer?.duration ?? 0)
+                    seekAllVideoAudio(to: target)
                 } label: {
                     Image(systemName: "backward.end.fill")
                         .font(.system(size: 11.5, weight: .semibold))
@@ -1353,7 +1368,7 @@ struct FlowReviewSheet: View {
                 Button {
                     let target = activeKeptSegments.last?.upperBound ?? fullDuration
                     playhead = target
-                    audioPlayer?.currentTime = min(max(0, target), audioPlayer?.duration ?? 0)
+                    seekAllVideoAudio(to: target)
                 } label: {
                     Image(systemName: "forward.end.fill")
                         .font(.system(size: 11.5, weight: .semibold))
@@ -1673,10 +1688,10 @@ struct FlowReviewSheet: View {
         editingAutoZoomId = id
         autoZoomSegments[idx].isAccepted = true
         isPlaying = false
-        audioPlayer?.pause()
+        pauseAllVideoAudio()
         let mid = (autoZoomSegments[idx].start + autoZoomSegments[idx].end) * 0.5
         playhead = mid
-        audioPlayer?.currentTime = min(max(0, mid), audioPlayer?.duration ?? 0)
+        seekAllVideoAudio(to: mid)
         activeViewerTool = .zoom
     }
 
@@ -1703,9 +1718,41 @@ struct FlowReviewSheet: View {
     }
 
     private func applyAudioSpeed() {
-        guard let player = audioPlayer else { return }
-        player.enableRate = true
-        player.rate = Float(max(0.25, min(4.0, playbackSpeed)))
+        let rate = Float(max(0.25, min(4.0, playbackSpeed)))
+        if let player = audioPlayer {
+            player.enableRate = true
+            player.rate = rate
+        }
+        if let sysPlayer = systemAudioPlayer {
+            sysPlayer.enableRate = true
+            sysPlayer.rate = rate
+        }
+    }
+
+    private func pauseAllVideoAudio() {
+        audioPlayer?.pause()
+        systemAudioPlayer?.pause()
+    }
+
+    private func seekAllVideoAudio(to time: TimeInterval) {
+        if let player = audioPlayer {
+            player.currentTime = min(max(0, time), max(0, player.duration - 0.02))
+        }
+        if let sysPlayer = systemAudioPlayer {
+            sysPlayer.currentTime = min(max(0, time), max(0, sysPlayer.duration - 0.02))
+        }
+    }
+
+    private func applyAudioMixVolumes() {
+        audioPlayer?.volume = audioMixConfig.clampedMicVolume
+        systemAudioPlayer?.volume = audioMixConfig.clampedSystemVolume
+        includeAudioInExport = audioMixConfig.includeMic || audioMixConfig.includeSystemAudio
+        if !audioMixConfig.includeMic {
+            audioPlayer?.pause()
+        }
+        if !audioMixConfig.includeSystemAudio {
+            systemAudioPlayer?.pause()
+        }
     }
 
     private func splitAtPlayhead() {
@@ -1752,7 +1799,7 @@ struct FlowReviewSheet: View {
                 let nextKept = activeKeptSegments.first { $0.lowerBound >= segments[idx].end } ?? activeKeptSegments.first
                 if let nextKept {
                     playhead = nextKept.lowerBound
-                    audioPlayer?.currentTime = min(max(0, nextKept.lowerBound), audioPlayer?.duration ?? 0)
+                    seekAllVideoAudio(to: nextKept.lowerBound)
                 }
             }
             showCutFeedback("Trecho removido")
@@ -1813,7 +1860,7 @@ struct FlowReviewSheet: View {
         isPlaying = false
         let target = max(0, min(fullDuration, playhead + delta))
         playhead = target
-        audioPlayer?.currentTime = min(max(0, target), audioPlayer?.duration ?? 0)
+        seekAllVideoAudio(to: target)
     }
 
     private func togglePlayPause() {
@@ -1857,10 +1904,17 @@ struct FlowReviewSheet: View {
     }
 
     private func toggleAudioTrack() {
-        includeAudioInExport.toggle()
-        if !includeAudioInExport {
-            audioPlayer?.pause()
-        } else if isPlaying {
+        audioMixConfig.includeMic.toggle()
+        applyAudioMixVolumes()
+        if isPlaying && audioMixConfig.includeMic {
+            syncVideoAudio(playing: true, at: playhead)
+        }
+    }
+
+    private func toggleSystemAudioTrack() {
+        audioMixConfig.includeSystemAudio.toggle()
+        applyAudioMixVolumes()
+        if isPlaying && audioMixConfig.includeSystemAudio {
             syncVideoAudio(playing: true, at: playhead)
         }
     }
@@ -1904,12 +1958,12 @@ struct FlowReviewSheet: View {
         case 115, 126: // Home / Up
             let target = activeKeptSegments.first?.lowerBound ?? 0
             playhead = target
-            audioPlayer?.currentTime = min(max(0, target), audioPlayer?.duration ?? 0)
+            seekAllVideoAudio(to: target)
             return true
         case 119, 125: // End / Down
             let target = activeKeptSegments.last?.upperBound ?? fullDuration
             playhead = target
-            audioPlayer?.currentTime = min(max(0, target), audioPlayer?.duration ?? 0)
+            seekAllVideoAudio(to: target)
             return true
         case 51, 117: // Delete / Forward Delete
             if segments.count > 1 {
@@ -2038,7 +2092,7 @@ struct FlowReviewSheet: View {
                     activeViewerTool = .none
                 } else {
                     isPlaying = false
-                    audioPlayer?.pause()
+                    pauseAllVideoAudio()
                     activeViewerTool = .crop
                 }
             }
@@ -2062,7 +2116,7 @@ struct FlowReviewSheet: View {
                     activeViewerTool = .none
                 } else {
                     isPlaying = false
-                    audioPlayer?.pause()
+                    pauseAllVideoAudio()
                     activeViewerTool = .caption
                 }
             }
@@ -2150,9 +2204,7 @@ struct FlowReviewSheet: View {
                                 syncVideoAudio(playing: playing, at: playhead)
                             },
                             onScrub: { newTime in
-                                if let player = audioPlayer {
-                                    player.currentTime = min(max(0, newTime), player.duration)
-                                }
+                                seekAllVideoAudio(to: newTime)
                             }
                         )
                         .padding(8)
@@ -2364,8 +2416,11 @@ struct FlowReviewSheet: View {
                         guard !(flowSession?.cameraFrames.isEmpty ?? true) else { return nil }
                         return vm.webcamConfig.isVisible ? .purple : .white.opacity(0.30)
                     case .audio:
-                        guard flowSession?.audioURL != nil else { return nil }
-                        return includeAudioInExport ? .green : .red.opacity(0.85)
+                        guard flowSession?.hasAnyAudio == true else { return nil }
+                        return audioMixConfig.hasActiveTrack(
+                            hasMicAudio: flowSession?.audioURL != nil,
+                            hasSystemAudio: flowSession?.systemAudioURL != nil
+                        ) ? .green : .red.opacity(0.85)
                     default:
                         return nil
                     }
@@ -2901,18 +2956,43 @@ struct FlowReviewSheet: View {
                 .foregroundStyle(Color.uishotInk)
 
             if let audioURL = flowSession?.audioURL {
-                Toggle("Áudio narrado", isOn: $includeAudioInExport)
+                Toggle("Microfone (narração)", isOn: Binding(
+                    get: { audioMixConfig.includeMic },
+                    set: { enabled in
+                        audioMixConfig.includeMic = enabled
+                        applyAudioMixVolumes()
+                        if isPlaying && enabled {
+                            syncVideoAudio(playing: true, at: playhead)
+                        }
+                    }
+                ))
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .font(.system(size: 12.5))
                     .foregroundStyle(Color.uishotInk)
-                    .onChange(of: includeAudioInExport) { _, enabled in
-                        if !enabled {
-                            audioPlayer?.pause()
-                        } else if isPlaying {
-                            syncVideoAudio(playing: true, at: playhead)
-                        }
+
+                if audioMixConfig.includeMic {
+                    HStack(spacing: 8) {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.uishotInkSecondary)
+                        Slider(
+                            value: Binding(
+                                get: { Double(audioMixConfig.micVolume) },
+                                set: {
+                                    audioMixConfig.micVolume = Float($0)
+                                    applyAudioMixVolumes()
+                                }
+                            ),
+                            in: 0...1
+                        )
+                        .controlSize(.small)
+                        Text("\(Int((audioMixConfig.clampedMicVolume * 100).rounded()))%")
+                            .font(.system(size: 10.5).monospacedDigit())
+                            .foregroundStyle(Color.uishotInkSecondary)
+                            .frame(width: 34, alignment: .trailing)
                     }
+                }
 
                 if !transcriptSegments.isEmpty {
                     Toggle("Exibir legendas no vídeo", isOn: $includeSubtitlesInExport)
@@ -3014,7 +3094,77 @@ struct FlowReviewSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.uishotSubtleFill))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
-            } else {
+            }
+
+            if let sysAudioURL = flowSession?.systemAudioURL {
+                VStack(alignment: .leading, spacing: 10) {
+                    Toggle("Áudio do sistema", isOn: Binding(
+                        get: { audioMixConfig.includeSystemAudio },
+                        set: { enabled in
+                            audioMixConfig.includeSystemAudio = enabled
+                            applyAudioMixVolumes()
+                            if isPlaying && enabled {
+                                syncVideoAudio(playing: true, at: playhead)
+                            }
+                        }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color.uishotInk)
+
+                    if audioMixConfig.includeSystemAudio {
+                        HStack(spacing: 8) {
+                            Image(systemName: "speaker.wave.2.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.cyan)
+                            Slider(
+                                value: Binding(
+                                    get: { Double(audioMixConfig.systemVolume) },
+                                    set: {
+                                        audioMixConfig.systemVolume = Float($0)
+                                        applyAudioMixVolumes()
+                                    }
+                                ),
+                                in: 0...1
+                            )
+                            .controlSize(.small)
+                            Text("\(Int((audioMixConfig.clampedSystemVolume * 100).rounded()))%")
+                                .font(.system(size: 10.5).monospacedDigit())
+                                .foregroundStyle(Color.uishotInkSecondary)
+                                .frame(width: 34, alignment: .trailing)
+                        }
+                    }
+
+                    Text(sysAudioURL.lastPathComponent)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.uishotInkMuted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.uishotSubtleFill))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
+            }
+
+            if let sysWarn = vm.systemAudioWarning {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                    Text(sysWarn)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.uishotInkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.12)))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.orange.opacity(0.32), lineWidth: 0.75))
+            }
+
+            if flowSession?.audioURL == nil && flowSession?.systemAudioURL == nil {
                 HStack(spacing: 10) {
                     Image(systemName: "mic.slash")
                         .font(.system(size: 16))
@@ -3023,7 +3173,7 @@ struct FlowReviewSheet: View {
                         Text("Este fluxo foi gravado sem áudio")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Color.uishotInk)
-                        Text(vm.micWarning ?? "Ative um microfone na barra lateral antes de gravar.")
+                        Text(vm.micWarning ?? "Ative o microfone ou o áudio do sistema na barra lateral antes de gravar.")
                             .font(.system(size: 10.5))
                             .foregroundStyle(Color.uishotInkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -3104,9 +3254,7 @@ struct FlowReviewSheet: View {
                             HStack(alignment: .top, spacing: 8) {
                                 Button {
                                     playhead = seg.startTime
-                                    if let player = audioPlayer {
-                                        player.currentTime = min(max(0, seg.startTime), player.duration)
-                                    }
+                                    seekAllVideoAudio(to: seg.startTime)
                                 } label: {
                                     Text("\(FlowExporter.formatDuration(seg.startTime)) - \(FlowExporter.formatDuration(seg.endTime))")
                                         .font(.system(size: 10, weight: .medium).monospacedDigit())
@@ -4057,9 +4205,7 @@ struct FlowReviewSheet: View {
                     syncVideoAudio(playing: playing, at: playhead)
                 },
                 onScrub: { newTime in
-                    if let player = audioPlayer {
-                        player.currentTime = min(max(0, newTime), player.duration)
-                    }
+                    seekAllVideoAudio(to: newTime)
                 }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -4072,27 +4218,30 @@ struct FlowReviewSheet: View {
                 ) { editing in
                     if editing {
                         isPlaying = false
-                        audioPlayer?.pause()
-                    } else if let player = audioPlayer {
-                        player.currentTime = min(max(0, playhead), player.duration)
+                        pauseAllVideoAudio()
+                    } else {
+                        seekAllVideoAudio(to: playhead)
                     }
                 }
 
                 HStack(spacing: 10) {
                     HStack(spacing: 8) {
-                        if session.audioURL != nil {
+                        if session.hasAnyAudio {
                             FlowGlassTogglePill(
                                 title: "Áudio",
                                 systemImage: "speaker.wave.2.fill",
-                                isOn: $includeAudioInExport
+                                isOn: Binding(
+                                    get: { audioMixConfig.includeMic || audioMixConfig.includeSystemAudio },
+                                    set: { enabled in
+                                        audioMixConfig.includeMic = enabled
+                                        audioMixConfig.includeSystemAudio = enabled
+                                        applyAudioMixVolumes()
+                                        if isPlaying && enabled {
+                                            syncVideoAudio(playing: true, at: playhead)
+                                        }
+                                    }
+                                )
                             )
-                            .onChange(of: includeAudioInExport) { _, enabled in
-                                if !enabled {
-                                    audioPlayer?.pause()
-                                } else if isPlaying {
-                                    syncVideoAudio(playing: true, at: playhead)
-                                }
-                            }
                         }
                         if !transcriptSegments.isEmpty {
                             FlowGlassTogglePill(
@@ -4224,7 +4373,20 @@ struct FlowReviewSheet: View {
                     exportedFileURL: exportedGifURL,
                     targetSegmentId: $exportTargetSegmentId,
                     exportPreset: $exportPreset,
-                    includeAudio: $includeAudioInExport,
+                    includeAudio: Binding(
+                        get: { audioMixConfig.includeMic },
+                        set: {
+                            audioMixConfig.includeMic = $0
+                            applyAudioMixVolumes()
+                        }
+                    ),
+                    includeSystemAudio: Binding(
+                        get: { audioMixConfig.includeSystemAudio },
+                        set: {
+                            audioMixConfig.includeSystemAudio = $0
+                            applyAudioMixVolumes()
+                        }
+                    ),
                     includeSubtitles: $includeSubtitlesInExport,
                     webcamVisible: $vm.webcamConfig.isVisible,
                     onTogglePointer: togglePointerTrack,
@@ -4296,29 +4458,55 @@ struct FlowReviewSheet: View {
     }
 
     private func prepareAudioPlayer() {
-        guard let url = flowSession?.audioURL, FileManager.default.fileExists(atPath: url.path) else {
+        let rate = Float(max(0.25, min(4.0, playbackSpeed)))
+        if let url = flowSession?.audioURL, FileManager.default.fileExists(atPath: url.path) {
+            let player = try? AVAudioPlayer(contentsOf: url)
+            player?.enableRate = true
+            player?.rate = rate
+            player?.volume = audioMixConfig.clampedMicVolume
+            player?.prepareToPlay()
+            audioPlayer = player
+        } else {
             audioPlayer = nil
-            return
         }
-        let player = try? AVAudioPlayer(contentsOf: url)
-        player?.enableRate = true
-        player?.rate = Float(max(0.25, min(4.0, playbackSpeed)))
-        player?.prepareToPlay()
-        audioPlayer = player
+
+        if let sysURL = flowSession?.systemAudioURL, FileManager.default.fileExists(atPath: sysURL.path) {
+            let sysPlayer = try? AVAudioPlayer(contentsOf: sysURL)
+            sysPlayer?.enableRate = true
+            sysPlayer?.rate = rate
+            sysPlayer?.volume = audioMixConfig.clampedSystemVolume
+            sysPlayer?.prepareToPlay()
+            systemAudioPlayer = sysPlayer
+        } else {
+            systemAudioPlayer = nil
+        }
     }
 
     private func syncVideoAudio(playing: Bool, at time: TimeInterval) {
-        guard includeAudioInExport, let player = audioPlayer else {
-            audioPlayer?.pause()
-            return
-        }
+        let rate = Float(max(0.25, min(4.0, playbackSpeed)))
         if playing {
-            player.enableRate = true
-            player.rate = Float(max(0.25, min(4.0, playbackSpeed)))
-            player.currentTime = min(max(0, time), max(0, player.duration - 0.02))
-            player.play()
+            if audioMixConfig.includeMic, let player = audioPlayer {
+                player.enableRate = true
+                player.rate = rate
+                player.volume = audioMixConfig.clampedMicVolume
+                player.currentTime = min(max(0, time), max(0, player.duration - 0.02))
+                player.play()
+            } else {
+                audioPlayer?.pause()
+            }
+
+            if audioMixConfig.includeSystemAudio, let sysPlayer = systemAudioPlayer {
+                sysPlayer.enableRate = true
+                sysPlayer.rate = rate
+                sysPlayer.volume = audioMixConfig.clampedSystemVolume
+                sysPlayer.currentTime = min(max(0, time), max(0, sysPlayer.duration - 0.02))
+                sysPlayer.play()
+            } else {
+                systemAudioPlayer?.pause()
+            }
         } else {
-            player.pause()
+            audioPlayer?.pause()
+            systemAudioPlayer?.pause()
         }
     }
 
@@ -4361,6 +4549,7 @@ struct FlowReviewSheet: View {
     private func stopAllAudio() {
         stopAudioOnlyPlayback()
         audioPlayer?.stop()
+        systemAudioPlayer?.stop()
     }
 
     private func runTranscription(audioURL: URL) {
@@ -4516,7 +4705,11 @@ struct FlowReviewSheet: View {
         let camConfig = vm.webcamConfig
         let subs = transcriptSegments
         let burnSubs = includeSubtitlesInExport && !subs.isEmpty
-        let withAudio = includeAudioInExport && session.audioURL != nil
+        let mixSnapshot = audioMixConfig
+        let withAudio = mixSnapshot.hasActiveTrack(
+            hasMicAudio: session.audioURL != nil,
+            hasSystemAudio: session.systemAudioURL != nil
+        )
         let autoZoomSnapshot = autoZoomSegments
         let maxW = options?.customMaxWidth ?? exportPreset.mp4MaxWidth
         let fps = options?.customFps ?? exportPreset.mp4Fps
@@ -4538,6 +4731,7 @@ struct FlowReviewSheet: View {
                     subtitles: subs,
                     includeSubtitles: burnSubs,
                     includeAudio: withAudio,
+                    audioMixConfig: mixSnapshot,
                     maxWidth: maxW,
                     fps: fps,
                     bitrate: bitrate,
@@ -4593,7 +4787,8 @@ struct FlowReviewSheet: View {
             transcript: transcriptSegments,
             exportPreset: exportPreset,
             autoZoomSegments: autoZoomSegments,
-            autoZoomConfig: autoZoomConfig
+            autoZoomConfig: autoZoomConfig,
+            audioMixConfig: audioMixConfig
         )
 
         let targetSession = vm.targetSessionForFlow(session)
@@ -4621,7 +4816,11 @@ struct FlowReviewSheet: View {
         let camConfig = vm.webcamConfig
         let subs = transcriptSegments
         let burnSubs = includeSubtitlesInExport && !subs.isEmpty
-        let withAudio = includeAudioInExport && session.audioURL != nil
+        let mixSnapshot = audioMixConfig
+        let withAudio = mixSnapshot.hasActiveTrack(
+            hasMicAudio: session.audioURL != nil,
+            hasSystemAudio: session.systemAudioURL != nil
+        )
         let preset = exportPreset
         let gifMaxW = options?.customMaxWidth.map { min($0, 1440) } ?? preset.gifMaxWidth
         let gifFps = options?.customFps.map { min($0, 24) } ?? preset.gifFps
@@ -4681,6 +4880,7 @@ struct FlowReviewSheet: View {
                         subtitles: subs,
                         includeSubtitles: burnSubs,
                         includeAudio: withAudio,
+                        audioMixConfig: mixSnapshot,
                         maxWidth: mp4MaxW,
                         fps: mp4Fps,
                         bitrate: preset.mp4Bitrate,
@@ -4824,7 +5024,11 @@ struct FlowReviewSheet: View {
         let camConfig = vm.webcamConfig
         let subs = transcriptSegments
         let burnSubs = includeSubtitlesInExport && !subs.isEmpty
-        let withAudio = includeAudioInExport && (sessionOpt?.audioURL != nil)
+        let mixSnapshot = audioMixConfig
+        let withAudio = mixSnapshot.hasActiveTrack(
+            hasMicAudio: sessionOpt?.audioURL != nil,
+            hasSystemAudio: sessionOpt?.systemAudioURL != nil
+        )
         let preset = exportPreset
         let trimRange = activeHeaderTrimRange
         let keptSegments = activeHeaderKeptSegments
@@ -4847,6 +5051,7 @@ struct FlowReviewSheet: View {
                     subtitles: subs,
                     includeSubtitles: burnSubs,
                     includeAudio: withAudio,
+                    audioMixConfig: mixSnapshot,
                     maxWidth: preset.mp4MaxWidth,
                     fps: preset.mp4Fps,
                     bitrate: preset.mp4Bitrate,
@@ -4934,7 +5139,11 @@ struct FlowReviewSheet: View {
         let camConfig = vm.webcamConfig
         let subs = transcriptSegments
         let burnSubs = includeSubtitlesInExport && !subs.isEmpty
-        let withAudio = includeAudioInExport && session.audioURL != nil
+        let mixSnapshot = audioMixConfig
+        let withAudio = mixSnapshot.hasActiveTrack(
+            hasMicAudio: session.audioURL != nil,
+            hasSystemAudio: session.systemAudioURL != nil
+        )
         let preset = exportPreset
         let gifMaxW = min(options?.customMaxWidth ?? preset.gifMaxWidth, 960)
         let gifFps = min(options?.customFps ?? preset.gifFps, 15)
@@ -4986,6 +5195,7 @@ struct FlowReviewSheet: View {
                         subtitles: subs,
                         includeSubtitles: burnSubs,
                         includeAudio: withAudio,
+                        audioMixConfig: mixSnapshot,
                         maxWidth: mp4MaxW,
                         fps: mp4Fps,
                         bitrate: min(preset.mp4Bitrate, 3_500_000),
@@ -5550,17 +5760,21 @@ private struct CutTimelineView: View {
     let screenThumbs: [NSImage]
     let webcamThumbs: [NSImage]
     let waveformPeaks: [Float]
+    var systemWaveformPeaks: [Float] = []
     let hasWebcam: Bool
     let hasAudio: Bool
+    var hasSystemAudio: Bool = false
     let isPointerVisible: Bool
     let isWebcamVisible: Bool
     let isAudioEnabled: Bool
+    var isSystemAudioEnabled: Bool = true
     let steps: [RecordedFlowStep]
     var autoZoomSegments: [AutoZoomSegment] = []
     var selectedAutoZoomId: UUID? = nil
     let onTogglePointer: () -> Void
     let onToggleWebcam: () -> Void
     let onToggleAudio: () -> Void
+    var onToggleSystemAudio: () -> Void = {}
     var onSelectSegment: (UUID) -> Void = { _ in }
     var onToggleSegmentRemoved: (UUID) -> Void = { _ in }
     var onSelectAutoZoom: (UUID) -> Void = { _ in }
@@ -5580,6 +5794,7 @@ private struct CutTimelineView: View {
     private let z1Height: CGFloat = 26
     private let v2Height: CGFloat = 44
     private let a1Height: CGFloat = 44
+    private let a2Height: CGFloat = 38
     private let trackSpacing: CGFloat = 5
     private let verticalPad: CGFloat = 7
     private let zoomSteps: [CGFloat] = [1.0, 2.0, 3.0, 4.0]
@@ -5592,6 +5807,9 @@ private struct CutTimelineView: View {
         var total = v1Height + v2Height + a1Height + trackSpacing * 2 + verticalPad * 2
         if showsAutoZoomTrack {
             total += z1Height + trackSpacing
+        }
+        if hasSystemAudio {
+            total += a2Height + trackSpacing
         }
         return total
     }
@@ -5639,6 +5857,11 @@ private struct CutTimelineView: View {
 
                                     audioTrackLayer(width: canvasW)
                                         .frame(width: canvasW, height: a1Height)
+
+                                    if hasSystemAudio {
+                                        systemAudioTrackLayer(width: canvasW)
+                                            .frame(width: canvasW, height: a2Height)
+                                    }
                                 }
                                 .padding(.vertical, verticalPad)
 
@@ -5846,6 +6069,27 @@ private struct CutTimelineView: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: a1Height)
+
+                if hasSystemAudio {
+                    HStack(spacing: 8) {
+                        trackBadge("A2", color: .cyan)
+                        Text("Sist.")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color.uishotInk)
+                        Spacer(minLength: 4)
+                        Button(action: onToggleSystemAudio) {
+                            Image(systemName: isSystemAudioEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(isSystemAudioEnabled ? Color.uishotInk : Color.red.opacity(0.85))
+                                .frame(width: 26, height: 26)
+                                .background(Circle().fill(isSystemAudioEnabled ? Color.uishotSubtleFill : Color.uishotCardFill))
+                        }
+                        .buttonStyle(.plain)
+                        .help(isSystemAudioEnabled ? "Mutar áudio do sistema" : "Ativar áudio do sistema")
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: a2Height)
+                }
             }
             .padding(.vertical, verticalPad)
         }
@@ -6090,6 +6334,45 @@ private struct CutTimelineView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .strokeBorder(hasAudio ? Color.green.opacity(isAudioEnabled ? 0.42 : 0.18) : Color.uishotSubtleFill, lineWidth: 0.75)
+        )
+    }
+
+    private func systemAudioTrackLayer(width: CGFloat) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.cyan.opacity(0.14))
+
+            Canvas { ctx, size in
+                let bars = systemWaveformPeaks.isEmpty ? Array(repeating: Float(0.20), count: 80) : systemWaveformPeaks
+                let step = size.width / CGFloat(max(1, bars.count))
+                let barW = max(1.2, step * 0.62)
+                let midY = size.height / 2
+                let maxBarH = size.height * 0.78
+                for (idx, peak) in bars.enumerated() {
+                    let x = CGFloat(idx) * step
+                    let h = max(2.0, CGFloat(peak) * maxBarH)
+                    let rect = CGRect(x: x, y: midY - h / 2, width: barW, height: h)
+                    ctx.fill(
+                        Path(roundedRect: rect, cornerRadius: barW / 2),
+                        with: .color(Color.cyan.opacity(isSystemAudioEnabled ? 0.78 : 0.25))
+                    )
+                }
+            }
+            .opacity(isSystemAudioEnabled ? 1.0 : 0.42)
+
+            if !isSystemAudioEnabled {
+                Text("Mudo")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(Color.uishotInk)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Capsule(style: .continuous).fill(Color.red.opacity(0.75)))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.cyan.opacity(isSystemAudioEnabled ? 0.42 : 0.18), lineWidth: 0.75)
         )
     }
 

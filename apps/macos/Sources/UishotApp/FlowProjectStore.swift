@@ -55,10 +55,39 @@ struct SavedFlowTake: Identifiable, Hashable, Sendable {
     let baseUrl: String
     let stepCount: Int
     let hasAudio: Bool
+    let hasSystemAudio: Bool
     let hasWebcam: Bool
     let hasTranscript: Bool
     let folderURL: URL
     let thumbnailURL: URL
+
+    init(
+        id: UUID,
+        name: String,
+        startedAt: Date,
+        duration: TimeInterval,
+        baseUrl: String,
+        stepCount: Int,
+        hasAudio: Bool,
+        hasSystemAudio: Bool = false,
+        hasWebcam: Bool,
+        hasTranscript: Bool,
+        folderURL: URL,
+        thumbnailURL: URL
+    ) {
+        self.id = id
+        self.name = name
+        self.startedAt = startedAt
+        self.duration = duration
+        self.baseUrl = baseUrl
+        self.stepCount = stepCount
+        self.hasAudio = hasAudio
+        self.hasSystemAudio = hasSystemAudio
+        self.hasWebcam = hasWebcam
+        self.hasTranscript = hasTranscript
+        self.folderURL = folderURL
+        self.thumbnailURL = thumbnailURL
+    }
 
     var displayHost: String {
         guard !baseUrl.isEmpty, let parsed = URL(string: baseUrl) else { return "" }
@@ -80,6 +109,7 @@ struct LoadedFlowTake: Sendable {
     let exportPreset: FlowExportPreset
     let autoZoomSegments: [AutoZoomSegment]
     let autoZoomConfig: AutoZoomConfig
+    let audioMixConfig: AudioMixConfig
 
     init(
         session: RecordedFlowSession,
@@ -87,7 +117,8 @@ struct LoadedFlowTake: Sendable {
         webcamConfig: WebcamConfig,
         exportPreset: FlowExportPreset,
         autoZoomSegments: [AutoZoomSegment] = [],
-        autoZoomConfig: AutoZoomConfig = AutoZoomConfig()
+        autoZoomConfig: AutoZoomConfig = AutoZoomConfig(),
+        audioMixConfig: AudioMixConfig = AudioMixConfig()
     ) {
         self.session = session
         self.pointerConfig = pointerConfig
@@ -95,6 +126,7 @@ struct LoadedFlowTake: Sendable {
         self.exportPreset = exportPreset
         self.autoZoomSegments = autoZoomSegments
         self.autoZoomConfig = autoZoomConfig
+        self.audioMixConfig = audioMixConfig
     }
 }
 
@@ -170,6 +202,8 @@ private struct PersistedFlowProject: Codable, Sendable {
     let presetId: String
     let pageColors: [String]
     var audioFile: String?
+    var systemAudioFile: String?
+    var audioMixConfig: AudioMixConfig?
     var transcript: [TranscriptSegment]
     var pointerConfig: PointerConfig
     var webcamConfig: WebcamConfig
@@ -294,11 +328,17 @@ enum FlowProjectStore {
 
     nonisolated private static func makeSummary(from project: PersistedFlowProject, folderURL: URL) -> SavedFlowTake {
         let thumbURL = folderURL.appendingPathComponent(thumbnailFilename)
-        let hasAudio: Bool
+        let hasMicAudio: Bool
         if let audioFile = project.audioFile {
-            hasAudio = FileManager.default.fileExists(atPath: folderURL.appendingPathComponent(audioFile).path)
+            hasMicAudio = FileManager.default.fileExists(atPath: folderURL.appendingPathComponent(audioFile).path)
         } else {
-            hasAudio = false
+            hasMicAudio = false
+        }
+        let hasSystemAudio: Bool
+        if let sysFile = project.systemAudioFile {
+            hasSystemAudio = FileManager.default.fileExists(atPath: folderURL.appendingPathComponent(sysFile).path)
+        } else {
+            hasSystemAudio = false
         }
         return SavedFlowTake(
             id: project.id,
@@ -307,7 +347,8 @@ enum FlowProjectStore {
             duration: project.duration,
             baseUrl: project.baseUrl,
             stepCount: project.steps.count,
-            hasAudio: hasAudio,
+            hasAudio: hasMicAudio || hasSystemAudio,
+            hasSystemAudio: hasSystemAudio,
             hasWebcam: !project.cameraFrames.isEmpty,
             hasTranscript: !project.transcript.isEmpty,
             folderURL: folderURL,
@@ -346,8 +387,9 @@ enum FlowProjectStore {
         exportPreset: FlowExportPreset,
         autoZoomSegments: [AutoZoomSegment]? = nil,
         autoZoomConfig: AutoZoomConfig? = nil,
+        audioMixConfig: AudioMixConfig? = nil,
         in libraryDir: URL
-    ) throws -> (summary: SavedFlowTake, folderURL: URL, persistedAudioURL: URL?) {
+    ) throws -> (summary: SavedFlowTake, folderURL: URL, persistedAudioURL: URL?, persistedSystemAudioURL: URL?) {
         let fm = FileManager.default
         try fm.createDirectory(at: libraryDir, withIntermediateDirectories: true)
 
@@ -434,6 +476,19 @@ enum FlowProjectStore {
             persistedAudioURL = dstAudio
         }
 
+        // Copia áudio do sistema (se houver)
+        var systemAudioFileRef: String?
+        var persistedSystemAudioURL: URL?
+        if let srcSysAudio = session.systemAudioURL, fm.fileExists(atPath: srcSysAudio.path) {
+            let ext = srcSysAudio.pathExtension.isEmpty ? "m4a" : srcSysAudio.pathExtension
+            let cleanSysName = "\(sanitizeFilename(session.name, fallback: "audio"))-sistema.\(ext)"
+            let dstSys = folderURL.appendingPathComponent(cleanSysName)
+            try? fm.removeItem(at: dstSys)
+            try fm.copyItem(at: srcSysAudio, to: dstSys)
+            systemAudioFileRef = cleanSysName
+            persistedSystemAudioURL = dstSys
+        }
+
         // Thumbnail 480px para exibição rápida na galeria de takes
         let thumbSourceData = session.pageFrames.first?.jpegData ?? session.steps.first?.jpegData
         let thumbURL = folderURL.appendingPathComponent(thumbnailFilename)
@@ -453,6 +508,8 @@ enum FlowProjectStore {
             presetId: session.presetId,
             pageColors: session.pageColors,
             audioFile: audioFileRef,
+            systemAudioFile: systemAudioFileRef,
+            audioMixConfig: audioMixConfig,
             transcript: session.transcript,
             pointerConfig: pointerConfig,
             webcamConfig: webcamConfig,
@@ -479,7 +536,7 @@ enum FlowProjectStore {
         let manifestData = try makeEncoder().encode(project)
         try manifestData.write(to: manifestURL, options: .atomic)
 
-        return (makeSummary(from: project, folderURL: folderURL), folderURL, persistedAudioURL)
+        return (makeSummary(from: project, folderURL: folderURL), folderURL, persistedAudioURL, persistedSystemAudioURL)
     }
 
     nonisolated static func updateTakeMetadata(
@@ -491,8 +548,9 @@ enum FlowProjectStore {
         webcamConfig: WebcamConfig,
         exportPreset: FlowExportPreset,
         autoZoomSegments: [AutoZoomSegment]? = nil,
-        autoZoomConfig: AutoZoomConfig? = nil
-    ) throws -> (summary: SavedFlowTake, newFolderURL: URL, newAudioURL: URL?) {
+        autoZoomConfig: AutoZoomConfig? = nil,
+        audioMixConfig: AudioMixConfig? = nil
+    ) throws -> (summary: SavedFlowTake, newFolderURL: URL, newAudioURL: URL?, newSystemAudioURL: URL?) {
         let fm = FileManager.default
         let manifestURL = folderURL.appendingPathComponent(manifestFilename)
         guard fm.fileExists(atPath: manifestURL.path) else {
@@ -519,6 +577,9 @@ enum FlowProjectStore {
         }
         if let autoZoomConfig {
             project.autoZoomConfig = autoZoomConfig
+        }
+        if let audioMixConfig {
+            project.audioMixConfig = audioMixConfig
         }
 
         var updatedSteps: [PersistedFlowProject.StepDTO] = []
@@ -569,6 +630,20 @@ enum FlowProjectStore {
                 }
             }
         }
+        if let currentSysAudio = project.systemAudioFile {
+            let oldSysURL = folderURL.appendingPathComponent(currentSysAudio)
+            if fm.fileExists(atPath: oldSysURL.path) {
+                let ext = oldSysURL.pathExtension.isEmpty ? "m4a" : oldSysURL.pathExtension
+                let newSysName = "\(sanitizeFilename(project.name, fallback: "audio"))-sistema.\(ext)"
+                if currentSysAudio != newSysName {
+                    let targetSysURL = folderURL.appendingPathComponent(newSysName)
+                    _ = try? moveItemSafely(from: oldSysURL, to: targetSysURL)
+                    if fm.fileExists(atPath: targetSysURL.path) {
+                        project.systemAudioFile = newSysName
+                    }
+                }
+            }
+        }
 
         let encoded = try makeEncoder().encode(project)
         try encoded.write(to: manifestURL, options: .atomic)
@@ -580,13 +655,14 @@ enum FlowProjectStore {
         )
         let finalFolderURL = (try? moveItemSafely(from: folderURL, to: targetFolder)) ?? folderURL
         let resolvedAudioURL = project.audioFile.map { finalFolderURL.appendingPathComponent($0) }
-        return (makeSummary(from: project, folderURL: finalFolderURL), finalFolderURL, resolvedAudioURL)
+        let resolvedSysAudioURL = project.systemAudioFile.map { finalFolderURL.appendingPathComponent($0) }
+        return (makeSummary(from: project, folderURL: finalFolderURL), finalFolderURL, resolvedAudioURL, resolvedSysAudioURL)
     }
 
     nonisolated static func renameTake(
         folderURL: URL,
         newName: String
-    ) throws -> (summary: SavedFlowTake, newFolderURL: URL, newAudioURL: URL?) {
+    ) throws -> (summary: SavedFlowTake, newFolderURL: URL, newAudioURL: URL?, newSystemAudioURL: URL?) {
         let fm = FileManager.default
         let manifestURL = folderURL.appendingPathComponent(manifestFilename)
         guard fm.fileExists(atPath: manifestURL.path) else {
@@ -597,7 +673,8 @@ enum FlowProjectStore {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             let audioURL = project.audioFile.map { folderURL.appendingPathComponent($0) }
-            return (makeSummary(from: project, folderURL: folderURL), folderURL, audioURL)
+            let sysURL = project.systemAudioFile.map { folderURL.appendingPathComponent($0) }
+            return (makeSummary(from: project, folderURL: folderURL), folderURL, audioURL, sysURL)
         }
         project.name = trimmed
 
@@ -615,6 +692,20 @@ enum FlowProjectStore {
                 }
             }
         }
+        if let currentSysAudio = project.systemAudioFile {
+            let oldSysURL = folderURL.appendingPathComponent(currentSysAudio)
+            if fm.fileExists(atPath: oldSysURL.path) {
+                let ext = oldSysURL.pathExtension.isEmpty ? "m4a" : oldSysURL.pathExtension
+                let newSysName = "\(sanitizeFilename(trimmed, fallback: "audio"))-sistema.\(ext)"
+                if currentSysAudio != newSysName {
+                    let targetSysURL = folderURL.appendingPathComponent(newSysName)
+                    _ = try? moveItemSafely(from: oldSysURL, to: targetSysURL)
+                    if fm.fileExists(atPath: targetSysURL.path) {
+                        project.systemAudioFile = newSysName
+                    }
+                }
+            }
+        }
 
         let encoded = try makeEncoder().encode(project)
         try encoded.write(to: manifestURL, options: .atomic)
@@ -626,7 +717,8 @@ enum FlowProjectStore {
         )
         let finalFolderURL = (try? moveItemSafely(from: folderURL, to: targetFolder)) ?? folderURL
         let resolvedAudioURL = project.audioFile.map { finalFolderURL.appendingPathComponent($0) }
-        return (makeSummary(from: project, folderURL: finalFolderURL), finalFolderURL, resolvedAudioURL)
+        let resolvedSysAudioURL = project.systemAudioFile.map { finalFolderURL.appendingPathComponent($0) }
+        return (makeSummary(from: project, folderURL: finalFolderURL), finalFolderURL, resolvedAudioURL, resolvedSysAudioURL)
     }
 
     nonisolated static func loadTake(from folderURL: URL) throws -> LoadedFlowTake {
@@ -678,6 +770,13 @@ enum FlowProjectStore {
         } else {
             audioURL = nil
         }
+        let systemAudioURL: URL?
+        if let sysFile = project.systemAudioFile {
+            let candidate = folderURL.appendingPathComponent(sysFile)
+            systemAudioURL = fm.fileExists(atPath: candidate.path) ? candidate : nil
+        } else {
+            systemAudioURL = nil
+        }
 
         let session = RecordedFlowSession(
             id: project.id,
@@ -691,6 +790,7 @@ enum FlowProjectStore {
             presetId: project.presetId,
             pageColors: project.pageColors,
             audioURL: audioURL,
+            systemAudioURL: systemAudioURL,
             transcript: project.transcript,
             pageFrames: pageFrames,
             cameraFrames: cameraFrames,
@@ -714,7 +814,8 @@ enum FlowProjectStore {
             webcamConfig: project.webcamConfig,
             exportPreset: project.exportPreset,
             autoZoomSegments: project.autoZoomSegments ?? [],
-            autoZoomConfig: project.autoZoomConfig ?? AutoZoomConfig()
+            autoZoomConfig: project.autoZoomConfig ?? AutoZoomConfig(),
+            audioMixConfig: project.audioMixConfig ?? AudioMixConfig()
         )
     }
 
@@ -1182,6 +1283,7 @@ enum StudioSessionStore {
                     baseUrl: take.baseUrl,
                     stepCount: take.stepCount,
                     hasAudio: take.hasAudio,
+                    hasSystemAudio: take.hasSystemAudio,
                     hasWebcam: take.hasWebcam,
                     hasTranscript: take.hasTranscript,
                     folderURL: newTakeFolder,

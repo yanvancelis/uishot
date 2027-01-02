@@ -831,6 +831,44 @@ private struct RecordingSidebarContent: View {
                         }
                     }
 
+                    // Áudio do sistema (ScreenCaptureKit, exclui o próprio uishot)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            HStack(spacing: 3) {
+                                Text("Áudio do sistema")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                InfoTooltipIcon(text: "Captura o som de outros aplicativos via ScreenCaptureKit (macOS 14+), excluindo automaticamente o áudio do próprio uishot.")
+                            }
+                            Spacer()
+                            Toggle(
+                                "",
+                                isOn: Binding(
+                                    get: { vm.isSystemAudioEnabled },
+                                    set: { vm.setSystemAudioEnabled($0) }
+                                )
+                            )
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                            .disabled(vm.isRecordingFlow)
+                        }
+                        .padding(.horizontal, 8)
+
+                        if vm.isSystemAudioEnabled && vm.captureChannel == .browser {
+                            Text("Disponível no modo Tela e Janela")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
+                        }
+                        if let warn = vm.systemAudioWarning {
+                            Text(warn)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 8)
+                        }
+                    }
+
                     // Apontador do mouse
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Apontador")

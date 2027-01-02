@@ -200,6 +200,15 @@ struct UishotApp: App {
                     }
                 }
 
+                Button {
+                    vm.setSystemAudioEnabled(!vm.isSystemAudioEnabled)
+                } label: {
+                    Label(
+                        "Gravar Áudio do Sistema (Desktop)",
+                        systemImage: vm.isSystemAudioEnabled ? "checkmark" : ""
+                    )
+                }
+
                 Menu("Câmera do Fluxo") {
                     Button {
                         vm.selectCamera(id: "")

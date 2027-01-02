@@ -63,7 +63,7 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>O uishot usa o reconhecimento de fala local do macOS para transcrever sua narração em legendas e roteiro.</string>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>O uishot precisa de acesso à gravação de tela para capturar janelas e telas do seu Mac em alta qualidade.</string>
+  <string>O uishot precisa de acesso à gravação de tela para capturar janelas, telas e áudio do sistema do seu Mac em alta qualidade.</string>
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
 </dict>

@@ -374,12 +374,17 @@ struct RecordedFlowSession: Sendable {
     let presetId: String
     let pageColors: [String]
     var audioURL: URL?
+    var systemAudioURL: URL?
     var transcript: [TranscriptSegment]
     let pageFrames: [RecordedPageFrame]
     let cameraFrames: [RecordedCameraFrame]
     let cursorSamples: [RecordedCursorSample]
     let clickEvents: [RecordedClickEvent]
     var steps: [RecordedFlowStep]
+
+    var hasAnyAudio: Bool {
+        audioURL != nil || systemAudioURL != nil
+    }
 
     init(
         id: UUID = UUID(),
@@ -393,6 +398,7 @@ struct RecordedFlowSession: Sendable {
         presetId: String,
         pageColors: [String],
         audioURL: URL?,
+        systemAudioURL: URL? = nil,
         transcript: [TranscriptSegment],
         pageFrames: [RecordedPageFrame],
         cameraFrames: [RecordedCameraFrame],
@@ -411,6 +417,7 @@ struct RecordedFlowSession: Sendable {
         self.presetId = presetId
         self.pageColors = pageColors
         self.audioURL = audioURL
+        self.systemAudioURL = systemAudioURL
         self.transcript = transcript
         self.pageFrames = pageFrames
         self.cameraFrames = cameraFrames
