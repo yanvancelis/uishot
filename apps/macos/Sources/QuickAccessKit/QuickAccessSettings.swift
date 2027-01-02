@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 public enum QuickAccessCorner: String, CaseIterable, Codable, Sendable, Identifiable {
