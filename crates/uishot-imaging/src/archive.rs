@@ -10,7 +10,10 @@ use crate::ImagingError;
 
 /// Cria um arquivo ZIP em streaming usando `Stored` para PNG/WebP (já comprimidos).
 /// Deduplica nomes automaticamente (`_2`, `_3`, ...). Retorna o tamanho final do ZIP.
-pub fn create_zip_from_files(entries: &[(String, PathBuf)], dest: &Path) -> Result<u64, ImagingError> {
+pub fn create_zip_from_files(
+    entries: &[(String, PathBuf)],
+    dest: &Path,
+) -> Result<u64, ImagingError> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }

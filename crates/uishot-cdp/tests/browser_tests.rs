@@ -57,7 +57,8 @@ fn resolve_browser_falls_back_on_missing_path_and_accepts_existing_file() {
         );
     }
 
-    let tmp_file = std::env::temp_dir().join(format!("uishot-fake-browser-{}", uuid::Uuid::new_v4()));
+    let tmp_file =
+        std::env::temp_dir().join(format!("uishot-fake-browser-{}", uuid::Uuid::new_v4()));
     fs::write(&tmp_file, b"fake").unwrap();
     let resolved_custom = resolve_browser(Some(&tmp_file)).expect("deve aceitar arquivo custom");
     assert_eq!(resolved_custom.source, BrowserSource::Custom);

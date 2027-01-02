@@ -13,15 +13,7 @@ const IGNORED_EXTENSIONS: &[&str] = &[
 const IGNORED_PATH_PREFIXES: &[&str] = &["/api/", "/_next/", "/static/", "/assets/"];
 
 const IGNORED_SEGMENTS: &[&str] = &[
-    "logout",
-    "log-out",
-    "signout",
-    "sign-out",
-    "sair",
-    "logoff",
-    "delete",
-    "remove",
-    "excluir",
+    "logout", "log-out", "signout", "sign-out", "sair", "logoff", "delete", "remove", "excluir",
 ];
 
 const TRACKING_PARAMS: &[&str] = &["fbclid", "gclid", "mc_cid", "mc_eid", "print_theme"];
@@ -276,14 +268,10 @@ pub fn sort_routes_hierarchically(routes: &mut [DiscoveredRoute]) {
         if cmp != std::cmp::Ordering::Equal {
             return cmp;
         }
-        let a_has_parent = a
-            .parent_path
-            .as_ref()
-            .is_some_and(|p| existing.contains(p));
-        let b_has_parent = b
-            .parent_path
-            .as_ref()
-            .is_some_and(|p| existing.contains(p));
-        b_has_parent.cmp(&a_has_parent).then_with(|| a.url.cmp(&b.url))
+        let a_has_parent = a.parent_path.as_ref().is_some_and(|p| existing.contains(p));
+        let b_has_parent = b.parent_path.as_ref().is_some_and(|p| existing.contains(p));
+        b_has_parent
+            .cmp(&a_has_parent)
+            .then_with(|| a.url.cmp(&b.url))
     });
 }

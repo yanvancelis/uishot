@@ -183,7 +183,8 @@ impl CdpConnection {
             payload["sessionId"] = Value::String(sid.to_string());
         }
 
-        let text = serde_json::to_string(&payload).map_err(|e| CdpError::Protocol(e.to_string()))?;
+        let text =
+            serde_json::to_string(&payload).map_err(|e| CdpError::Protocol(e.to_string()))?;
         if self.tx.send(Message::Text(text.into())).is_err() {
             self.pending.lock().await.remove(&id);
             return Err(CdpError::Disconnected);

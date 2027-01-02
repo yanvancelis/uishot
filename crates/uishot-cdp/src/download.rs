@@ -188,7 +188,10 @@ fn extract_archive(zip_path: &Path, dest_dir: &Path) -> Result<(), CdpError> {
                     }
                     let _ = fs::remove_file(&out_path);
                     std::os::unix::fs::symlink(target, &out_path).map_err(|e| {
-                        CdpError::Download(format!("Falha ao criar symlink {}: {e}", out_path.display()))
+                        CdpError::Download(format!(
+                            "Falha ao criar symlink {}: {e}",
+                            out_path.display()
+                        ))
                     })?;
                 }
                 continue;
@@ -202,10 +205,12 @@ fn extract_archive(zip_path: &Path, dest_dir: &Path) -> Result<(), CdpError> {
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent)?;
             }
-            let mut out_file = File::create(&out_path)
-                .map_err(|e| CdpError::Download(format!("Falha ao criar {}: {e}", out_path.display())))?;
-            std::io::copy(&mut entry, &mut out_file)
-                .map_err(|e| CdpError::Download(format!("Falha ao extrair {}: {e}", out_path.display())))?;
+            let mut out_file = File::create(&out_path).map_err(|e| {
+                CdpError::Download(format!("Falha ao criar {}: {e}", out_path.display()))
+            })?;
+            std::io::copy(&mut entry, &mut out_file).map_err(|e| {
+                CdpError::Download(format!("Falha ao extrair {}: {e}", out_path.display()))
+            })?;
 
             #[cfg(unix)]
             if let Some(m) = mode {
@@ -350,9 +355,10 @@ pub async fn download_chrome_for_testing(
     fs::create_dir_all(&staging_dir)?;
     let zip_clone = zip_path.clone();
     let staging_clone = staging_dir.clone();
-    let extract_res = tokio::task::spawn_blocking(move || extract_archive(&zip_clone, &staging_clone))
-        .await
-        .map_err(|e| CdpError::Internal(e.to_string()))?;
+    let extract_res =
+        tokio::task::spawn_blocking(move || extract_archive(&zip_clone, &staging_clone))
+            .await
+            .map_err(|e| CdpError::Internal(e.to_string()))?;
 
     if let Err(err) = extract_res {
         let _ = fs::remove_dir_all(&staging_dir);

@@ -55,7 +55,10 @@ pub fn assert_capture_url(raw: &str, allowlist: Option<&str>) -> Result<Url, Url
         return Err(UrlGateError::UnsupportedScheme);
     }
 
-    if let Some(raw_list) = allowlist.map(str::trim).filter(|s| !s.is_empty() && *s != "*") {
+    if let Some(raw_list) = allowlist
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "*")
+    {
         let hostname = parsed
             .host_str()
             .unwrap_or("")

@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
+use tokio_util::sync::CancellationToken;
 use uishot_cdp::{
     capture_batch, discover_all_browsers, discover_routes, download_chrome_for_testing,
     probe_browser_version, DownloadProgress,
@@ -11,7 +12,6 @@ use uishot_core::{
     CustomPresetInput, OutputFormat, PrintScale, PrintTheme, RouteCrawlEvent, RouteCrawlRequest,
 };
 use uishot_imaging::create_zip_from_files;
-use tokio_util::sync::CancellationToken;
 
 #[derive(Parser)]
 #[command(
@@ -124,7 +124,10 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("  ou execute: uishot install-browser");
                 std::process::exit(1);
             }
-            println!("✓ {} navegador(es) Chromium encontrado(s):\n", browsers.len());
+            println!(
+                "✓ {} navegador(es) Chromium encontrado(s):\n",
+                browsers.len()
+            );
             for (idx, bin) in browsers.iter().enumerate() {
                 let marker = if idx == 0 { "*" } else { " " };
                 let version = probe_browser_version(bin).unwrap_or_else(|| "desconhecida".into());
@@ -210,7 +213,10 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     eprint!("\r  Visitando {current_path} ({visited} visitadas, {discovered} encontradas)   ");
                 }
                 RouteCrawlEvent::Done { elapsed_ms, .. } => {
-                    eprintln!("\r✓ Mapeamento concluído em {:.2}s                              ", elapsed_ms as f64 / 1000.0);
+                    eprintln!(
+                        "\r✓ Mapeamento concluído em {:.2}s                              ",
+                        elapsed_ms as f64 / 1000.0
+                    );
                 }
                 RouteCrawlEvent::Error { error } => {
                     eprintln!("\nErro: {error}");
@@ -264,10 +270,8 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 .map(str::to_string)
                 .collect();
 
-            let parsed_themes: Vec<PrintTheme> = themes
-                .split(',')
-                .filter_map(PrintTheme::parse)
-                .collect();
+            let parsed_themes: Vec<PrintTheme> =
+                themes.split(',').filter_map(PrintTheme::parse).collect();
 
             let parsed_scale = PrintScale::new(scale)?;
             let parsed_format = OutputFormat::parse(&format)
@@ -276,9 +280,9 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let mut custom_presets = Vec::new();
             if let Some(raw_custom) = custom.as_deref() {
                 let normalized_custom = raw_custom.trim().to_ascii_lowercase().replace('×', "x");
-                let (w_str, h_str) = normalized_custom
-                    .split_once('x')
-                    .ok_or_else(|| format!("--custom inválido: {raw_custom} (use LxA, ex: 1920x1080)"))?;
+                let (w_str, h_str) = normalized_custom.split_once('x').ok_or_else(|| {
+                    format!("--custom inválido: {raw_custom} (use LxA, ex: 1920x1080)")
+                })?;
                 let target_width: u32 = w_str
                     .trim()
                     .parse()

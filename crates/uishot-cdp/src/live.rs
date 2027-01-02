@@ -4,13 +4,12 @@ use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use uishot_core::{
-    build_jobs, CaptureEvent, CaptureRequest, CaptureSummary, CapturedShot, CookieInput,
-    PrintTheme,
-};
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
+use uishot_core::{
+    build_jobs, CaptureEvent, CaptureRequest, CaptureSummary, CapturedShot, CookieInput, PrintTheme,
+};
 
 use crate::batch::{
     configure_emulation, make_run_dir, persist_shot, run_dom_prep_and_capture, EmulationConfig,
@@ -52,7 +51,10 @@ struct LiveViewportState {
 }
 
 fn compute_history_flags(hist: &Value) -> (bool, bool) {
-    let idx = hist.get("currentIndex").and_then(Value::as_i64).unwrap_or(0);
+    let idx = hist
+        .get("currentIndex")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
     let Some(entries) = hist.get("entries").and_then(Value::as_array) else {
         return (false, false);
     };
@@ -147,9 +149,30 @@ impl LiveSession {
             .ok_or_else(|| CdpError::Protocol("attachToTarget sem sessionId".into()))?
             .to_string();
 
-        conn.send(Some(&session_id), "Page.enable", json!({}), Duration::from_secs(10), None).await?;
-        conn.send(Some(&session_id), "Runtime.enable", json!({}), Duration::from_secs(10), None).await?;
-        conn.send(Some(&session_id), "Network.enable", json!({}), Duration::from_secs(10), None).await?;
+        conn.send(
+            Some(&session_id),
+            "Page.enable",
+            json!({}),
+            Duration::from_secs(10),
+            None,
+        )
+        .await?;
+        conn.send(
+            Some(&session_id),
+            "Runtime.enable",
+            json!({}),
+            Duration::from_secs(10),
+            None,
+        )
+        .await?;
+        conn.send(
+            Some(&session_id),
+            "Network.enable",
+            json!({}),
+            Duration::from_secs(10),
+            None,
+        )
+        .await?;
         let _ = conn
             .send(
                 Some(&session_id),
@@ -372,7 +395,10 @@ impl LiveSession {
                 None,
             )
             .await?;
-        let idx = hist.get("currentIndex").and_then(Value::as_i64).unwrap_or(0);
+        let idx = hist
+            .get("currentIndex")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
         if idx > 0 {
             if let Some(entry) = hist
                 .get("entries")
@@ -414,7 +440,10 @@ impl LiveSession {
                 None,
             )
             .await?;
-        let idx = hist.get("currentIndex").and_then(Value::as_i64).unwrap_or(0);
+        let idx = hist
+            .get("currentIndex")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
         if let Some(entries) = hist.get("entries").and_then(Value::as_array) {
             if (idx + 1) < entries.len() as i64 {
                 let entry = &entries[(idx + 1) as usize];
@@ -591,7 +620,12 @@ impl LiveSession {
         Ok(())
     }
 
-    pub async fn dispatch_key(&self, event_type: &str, text: &str, key: &str) -> Result<(), CdpError> {
+    pub async fn dispatch_key(
+        &self,
+        event_type: &str,
+        text: &str,
+        key: &str,
+    ) -> Result<(), CdpError> {
         let mut params = json!({
             "type": event_type,
             "key": key,
@@ -675,12 +709,18 @@ impl LiveSession {
         }
 
         Some(PointInspection {
-            label: val.get("label").and_then(Value::as_str).map(ToString::to_string),
+            label: val
+                .get("label")
+                .and_then(Value::as_str)
+                .map(ToString::to_string),
             selector: val
                 .get("selector")
                 .and_then(Value::as_str)
                 .map(ToString::to_string),
-            tag: val.get("tag").and_then(Value::as_str).map(ToString::to_string),
+            tag: val
+                .get("tag")
+                .and_then(Value::as_str)
+                .map(ToString::to_string),
         })
     }
 
@@ -848,7 +888,11 @@ impl LiveSession {
                         let name = c.get("name")?.as_str()?.to_string();
                         let value = c.get("value")?.as_str()?.to_string();
                         let domain = c.get("domain")?.as_str()?.to_string();
-                        let path = c.get("path").and_then(Value::as_str).unwrap_or("/").to_string();
+                        let path = c
+                            .get("path")
+                            .and_then(Value::as_str)
+                            .unwrap_or("/")
+                            .to_string();
                         let secure = c.get("secure").and_then(Value::as_bool).unwrap_or(false);
                         let scheme = if secure { "https" } else { "http" };
                         let host = domain.trim_start_matches('.');
@@ -879,7 +923,13 @@ impl LiveSession {
 
         let (orig_w, orig_h, orig_mobile, orig_theme, live_url) = {
             let st = self.state.lock().await;
-            (st.width, st.height, st.mobile, st.theme, st.current_url.clone())
+            (
+                st.width,
+                st.height,
+                st.mobile,
+                st.theme,
+                st.current_url.clone(),
+            )
         };
         if !live_url.is_empty() && live_url != "about:blank" {
             request.url = live_url;
