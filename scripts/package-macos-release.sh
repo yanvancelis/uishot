@@ -63,7 +63,7 @@ bash "$ROOT_DIR/scripts/build-macos-dmg.sh"
 echo "▸ Verificando assinatura do app…"
 codesign --verify --deep --strict "$APP_DIR"
 
-echo "▸ Gerando $ZIP_NAME…"
+echo "▸ Gerando ${ZIP_NAME}…"
 rm -f "$ZIP_PATH"
 # ditto --keepParent preserva o bundle e gera o mesmo layout das releases
 # anteriores (uishot.app na raiz, com resource forks em __MACOSX).
@@ -85,11 +85,11 @@ chmod +x "$CLI_STAGE/uishot"
 codesign --force --sign - "$CLI_STAGE/uishot"
 codesign --verify --strict "$CLI_STAGE/uishot"
 
-echo "▸ Gerando $CLI_NAME…"
+echo "▸ Gerando ${CLI_NAME}…"
 rm -f "$CLI_PATH"
 tar -C "$CLI_STAGE" -czf "$CLI_PATH" uishot
 
-echo "▸ Gerando $SUMS_NAME…"
+echo "▸ Gerando ${SUMS_NAME}…"
 (
   cd "$DIST_DIR"
   # Dois espaços entre o hash e o nome, no formato que install.sh e o
