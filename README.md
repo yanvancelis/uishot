@@ -16,7 +16,7 @@ Como complemento, o app para macOS também grava fluxos de navegação em MP4 ou
 
 ## Por que existe
 
-O uishot nasceu de uma necessidade real minha enquanto product designer: gerar capturas das interfaces de sites e de `localhost` para vários dispositivos e temas, com alta qualidade e sem precisar fazer print a print. Começou com o nome **Print Studio**, evoluindo posteriormente para esta ferramenta nativa. Foi construído com assistência de IA agêntica, com a curadoria de produto e os testes feitos pelo próprio autor. Por isso o código é aberto: qualquer pessoa pode revisar, questionar e melhorar.
+O uishot nasceu de uma necessidade real minha enquanto product designer: gerar capturas das interfaces de sites e de `localhost` para vários dispositivos e temas, com alta qualidade e sem precisar fazer print a print. Começou com o nome **Print Studio**, evoluindo posteriormente para esta ferramenta nativa. Foi construído com assistência de IA agêntica, com a curadoria de produto e os testes feitas por mim mesmo. Estou disponibilizando como uma pequena contribuição, principalmente para comunidades de Design de UI/UX e Produtos com código aberto sob a licença GPL.
 
 ## O que o uishot entrega
 
