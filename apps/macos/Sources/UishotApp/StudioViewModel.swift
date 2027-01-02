@@ -351,6 +351,33 @@ final class StudioViewModel {
     var isCopyingTakeMedia: Bool = false
     var clipboardFeedback: String?
     var activeFlowExportPreset: FlowExportPreset = .retina
+    var customPurposePresets: [PurposePreset] = []
+
+    var purposePresets: [PurposePreset] {
+        PurposePresetStore.allPresets(custom: customPurposePresets)
+    }
+
+    var currentPurposeConfig: PurposePresetConfig {
+        PurposePresetConfig(
+            presetIds: selectedPresetIds.sorted(),
+            includeWindow: windowDeviceEnabled,
+            customEnabled: customEnabled,
+            customRatioRaw: customRatio.rawValue,
+            customWidth: customWidth,
+            customHeight: customHeight,
+            themes: selectedThemes.sorted(),
+            scale: scale,
+            fullPage: fullPage,
+            format: format,
+            optimizePng: optimizePng,
+            recordingQualityRaw: recordingQuality.rawValue,
+            videoExportProfile: activeFlowExportPreset
+        )
+    }
+
+    var activePurposePreset: PurposePreset? {
+        PurposePresetStore.matchingPreset(for: currentPurposeConfig, in: purposePresets)
+    }
 
     var activeSession: StudioSessionRecord? {
         guard let id = activeSessionId else { return nil }
@@ -534,6 +561,7 @@ final class StudioViewModel {
             self.recordingQuality = parsedQuality
         }
         self.isWebcamAutoFramingEnabled = UserDefaults.standard.bool(forKey: Self.webcamAutoFramingDefaultsKey)
+        self.customPurposePresets = PurposePresetStore.loadCustomPresets()
 
         if !self.showProjectsFolderOnboarding {
             self.refreshSavedTakes()
@@ -1051,6 +1079,63 @@ final class StudioViewModel {
 
     func selectPrimaryDevices() {
         selectedPresetIds = Set(Self.primaryDeviceIds)
+    }
+
+    func applyPurposePreset(_ preset: PurposePreset) {
+        let availableIds = Set(presets.map(\.id))
+        var state = PurposePresetApplicationState(
+            selectedPresetIds: selectedPresetIds,
+            windowDeviceEnabled: windowDeviceEnabled,
+            customEnabled: customEnabled,
+            customRatio: customRatio,
+            customWidth: customWidth,
+            customHeight: customHeight,
+            selectedThemes: selectedThemes,
+            scale: scale,
+            fullPage: fullPage,
+            format: format,
+            optimizePng: optimizePng,
+            recordingQuality: recordingQuality,
+            videoExportProfile: activeFlowExportPreset
+        )
+        state.apply(preset, availablePresetIds: availableIds)
+
+        selectedPresetIds = state.selectedPresetIds
+        windowDeviceEnabled = state.windowDeviceEnabled
+        customEnabled = state.customEnabled
+        customRatio = state.customRatio
+        customWidth = state.customWidth
+        customHeight = state.customHeight
+        selectedThemes = state.selectedThemes
+        scale = state.scale
+        fullPage = state.fullPage
+        format = state.format
+        optimizePng = state.optimizePng
+        setRecordingQuality(state.recordingQuality)
+        activeFlowExportPreset = state.videoExportProfile
+        statusText = "Preset aplicado: \(preset.name)"
+    }
+
+    @discardableResult
+    func saveCurrentConfigAsPurposePreset(name: String, description: String = "") throws -> PurposePreset {
+        let result = try PurposePresetStore.createCustomPreset(
+            name: name,
+            description: description,
+            config: currentPurposeConfig
+        )
+        customPurposePresets = result.customPresets
+        statusText = "Preset salvo: \(result.preset.name)"
+        return result.preset
+    }
+
+    func renameCustomPurposePreset(id: String, newName: String) throws {
+        customPurposePresets = try PurposePresetStore.renameCustomPreset(id: id, newName: newName)
+        statusText = "Preset renomeado"
+    }
+
+    func deleteCustomPurposePreset(id: String) throws {
+        customPurposePresets = try PurposePresetStore.deleteCustomPreset(id: id)
+        statusText = "Preset excluído"
     }
 
     func toggleTheme(_ theme: String) {

@@ -11,9 +11,9 @@ use uishot_cdp::{
     DownloadProgress, LiveFrame, LiveSession,
 };
 use uishot_core::{
-    assert_capture_url, default_presets, normalize_url, resolve_custom_viewport, CaptureEvent,
-    CaptureRequest, CustomPresetInput, DiscoveredRoute, OutputFormat, PrintScale, PrintTheme,
-    RouteCrawlEvent, RouteCrawlRequest,
+    assert_capture_url, default_presets, default_purpose_presets, normalize_url,
+    resolve_custom_viewport, CaptureEvent, CaptureRequest, CustomPresetInput, DiscoveredRoute,
+    OutputFormat, PrintScale, PrintTheme, RouteCrawlEvent, RouteCrawlRequest,
 };
 use uishot_imaging::create_zip_from_files;
 
@@ -40,6 +40,24 @@ pub struct FfiPreset {
     pub height: u32,
     pub mobile: bool,
     pub group: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiPurposePreset {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub preset_ids: Vec<String>,
+    pub include_window: bool,
+    pub custom_width: Option<u32>,
+    pub custom_height: Option<u32>,
+    pub themes: Vec<String>,
+    pub scale: u8,
+    pub full_page: bool,
+    pub format: String,
+    pub optimize_png: bool,
+    pub recording_quality: Option<String>,
+    pub video_export_profile: Option<String>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -513,6 +531,32 @@ impl UishotEngine {
                 height: p.height,
                 mobile: p.mobile,
                 group: p.group.as_str().to_string(),
+            })
+            .collect()
+    }
+
+    pub fn list_purpose_presets(&self) -> Vec<FfiPurposePreset> {
+        default_purpose_presets()
+            .into_iter()
+            .map(|p| FfiPurposePreset {
+                id: p.id,
+                name: p.name,
+                description: p.description,
+                preset_ids: p.preset_ids,
+                include_window: p.include_window,
+                custom_width: p.custom_width,
+                custom_height: p.custom_height,
+                themes: p
+                    .themes
+                    .into_iter()
+                    .map(|t| t.as_str().to_string())
+                    .collect(),
+                scale: p.scale.value(),
+                full_page: p.full_page,
+                format: p.format.extension().to_string(),
+                optimize_png: p.optimize_png,
+                recording_quality: p.recording_quality,
+                video_export_profile: p.video_export_profile,
             })
             .collect()
     }

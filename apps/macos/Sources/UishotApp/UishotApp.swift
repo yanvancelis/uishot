@@ -263,6 +263,22 @@ struct UishotApp: App {
 
                 Divider()
 
+                Menu("Presets por Finalidade") {
+                    let activeId = vm.activePurposePreset?.id
+                    ForEach(vm.purposePresets) { preset in
+                        Button {
+                            vm.applyPurposePreset(preset)
+                        } label: {
+                            Label(
+                                preset.name,
+                                systemImage: activeId == preset.id ? "checkmark" : ""
+                            )
+                        }
+                    }
+                }
+
+                Divider()
+
                 Menu("Escala (DPI)") {
                     Button {
                         vm.setScale(1)

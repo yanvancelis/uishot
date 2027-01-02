@@ -325,6 +325,118 @@ pub fn find_preset(id: &str) -> Option<Preset> {
     default_presets().into_iter().find(|p| p.id == id)
 }
 
+/// Preset por finalidade que agrupa configuração completa de captura e vídeo,
+/// alinhado ao futuro esquema `uishot.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PurposePreset {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub preset_ids: Vec<String>,
+    #[serde(default)]
+    pub include_window: bool,
+    #[serde(default)]
+    pub custom_width: Option<u32>,
+    #[serde(default)]
+    pub custom_height: Option<u32>,
+    pub themes: Vec<PrintTheme>,
+    pub scale: PrintScale,
+    #[serde(default)]
+    pub full_page: bool,
+    pub format: OutputFormat,
+    #[serde(default)]
+    pub optimize_png: bool,
+    #[serde(default)]
+    pub recording_quality: Option<String>,
+    #[serde(default)]
+    pub video_export_profile: Option<String>,
+}
+
+pub fn default_purpose_presets() -> Vec<PurposePreset> {
+    vec![
+        PurposePreset {
+            id: "documentacao".into(),
+            name: "Documentação".into(),
+            description: "Desktop e janela em página inteira, PNG otimizado 2× em claro e escuro."
+                .into(),
+            preset_ids: vec!["desktop-app".into()],
+            include_window: true,
+            custom_width: None,
+            custom_height: None,
+            themes: vec![PrintTheme::Light, PrintTheme::Dark],
+            scale: PrintScale::X2,
+            full_page: true,
+            format: OutputFormat::Png,
+            optimize_png: true,
+            recording_quality: Some("high".into()),
+            video_export_profile: Some("web".into()),
+        },
+        PurposePreset {
+            id: "revisao-pr".into(),
+            name: "Revisão de PR".into(),
+            description: "Desktop e mobile leves em WebP 1× para anexar rápido em pull requests."
+                .into(),
+            preset_ids: vec!["desktop-app".into(), "mobile-app".into()],
+            include_window: false,
+            custom_width: None,
+            custom_height: None,
+            themes: vec![PrintTheme::Light, PrintTheme::Dark],
+            scale: PrintScale::X1,
+            full_page: false,
+            format: OutputFormat::Webp,
+            optimize_png: false,
+            recording_quality: Some("web".into()),
+            video_export_profile: Some("social".into()),
+        },
+        PurposePreset {
+            id: "hero-landing".into(),
+            name: "Hero de landing page".into(),
+            description: "Web hero e banner wide em 2× Retina nos temas claro e escuro.".into(),
+            preset_ids: vec!["web-hero".into(), "web-wide".into()],
+            include_window: false,
+            custom_width: None,
+            custom_height: None,
+            themes: vec![PrintTheme::Light, PrintTheme::Dark],
+            scale: PrintScale::X2,
+            full_page: false,
+            format: OutputFormat::Png,
+            optimize_png: false,
+            recording_quality: Some("ultra".into()),
+            video_export_profile: Some("retina".into()),
+        },
+        PurposePreset {
+            id: "redes-sociais".into(),
+            name: "Redes sociais".into(),
+            description: "Instagram 4:5, Stories/Reels e LinkedIn em 2× no tema escuro.".into(),
+            preset_ids: vec![
+                "ig-portrait".into(),
+                "ig-story".into(),
+                "linkedin-landscape".into(),
+            ],
+            include_window: false,
+            custom_width: None,
+            custom_height: None,
+            themes: vec![PrintTheme::Dark],
+            scale: PrintScale::X2,
+            full_page: false,
+            format: OutputFormat::Png,
+            optimize_png: false,
+            recording_quality: Some("high".into()),
+            video_export_profile: Some("social".into()),
+        },
+    ]
+}
+
+pub fn find_purpose_preset(id: &str) -> Option<PurposePreset> {
+    let needle = id.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return None;
+    }
+    default_purpose_presets()
+        .into_iter()
+        .find(|p| p.id.to_ascii_lowercase() == needle)
+}
+
 pub fn build_jobs(request: &CaptureRequest) -> Result<Vec<CaptureJob>, CoreError> {
     if request.preset_ids.is_empty() && request.custom_presets.is_empty() {
         return Err(CoreError::EmptyPresets);
