@@ -62,18 +62,38 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
   <string>O uishot precisa do microfone para gravar sua narração durante a captura de fluxos.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>O uishot usa o reconhecimento de fala local do macOS para transcrever sua narração em legendas e roteiro.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>O uishot precisa de acesso à gravação de tela para capturar janelas e telas do seu Mac em alta qualidade.</string>
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
 </dict>
 </plist>
 PLIST
 
-CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+if [ -z "${CODESIGN_IDENTITY:-}" ]; then
+  IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+  if echo "$IDENTITIES" | grep -q '"uishot Local Dev"'; then
+    CODESIGN_IDENTITY="uishot Local Dev"
+  else
+    DEV_ID="$(echo "$IDENTITIES" | sed -n 's/.*"\(Developer ID Application[^"]*\)".*/\1/p' | head -n 1 || true)"
+    APPLE_DEV="$(echo "$IDENTITIES" | sed -n 's/.*"\(Apple Development[^"]*\)".*/\1/p' | head -n 1 || true)"
+    if [ -n "$DEV_ID" ]; then
+      CODESIGN_IDENTITY="$DEV_ID"
+    elif [ -n "$APPLE_DEV" ]; then
+      CODESIGN_IDENTITY="$APPLE_DEV"
+    else
+      CODESIGN_IDENTITY="-"
+    fi
+  fi
+fi
+
 echo "▸ Assinando bundle ($CODESIGN_IDENTITY)…"
 if [ "$CODESIGN_IDENTITY" = "-" ]; then
   codesign --force --deep --sign - "$APP_DIR"
-else
+elif [[ "$CODESIGN_IDENTITY" == "Developer ID"* ]]; then
   codesign --force --deep --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$APP_DIR"
+else
+  codesign --force --deep --sign "$CODESIGN_IDENTITY" "$APP_DIR"
 fi
 codesign --verify --deep --strict "$APP_DIR"
 echo "✓ Assinatura verificada ($CODESIGN_IDENTITY)"

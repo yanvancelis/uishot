@@ -5,6 +5,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            ApplicationsInstaller.promptMoveToApplicationsIfNeeded()
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -15,7 +18,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        MainActor.assumeIsolated {
+            !StudioViewModel.shared.isDesktopFloatingHUDVisible && !StudioViewModel.shared.isRecordingFlow
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            MainActor.assumeIsolated {
+                StudioViewModel.shared.restoreMainWindowFromDockIfNeeded()
+            }
+        }
+        return true
     }
 }
 
@@ -29,7 +43,7 @@ struct UishotApp: App {
             ContentView(vm: vm)
                 .frame(minWidth: 960, minHeight: 620)
         }
-        .windowToolbarStyle(.unified)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1180, height: 740)
         .commands {
             // uishot → Sobre o uishot & Verificar Atualizações
@@ -64,11 +78,14 @@ struct UishotApp: App {
 
                 Divider()
 
-                Button(vm.showCapturesOverlay ? "Fechar Galeria de Capturas" : "Ver Capturas") {
-                    vm.showCapturesOverlay.toggle()
+                Button(vm.showLibraryOverlay ? "Fechar Biblioteca" : "Ver Biblioteca") {
+                    if vm.showLibraryOverlay {
+                        vm.showLibraryOverlay = false
+                    } else {
+                        vm.openLibraryOverview()
+                    }
                 }
                 .keyboardShortcut("g", modifiers: [.command])
-                .disabled(vm.shots.isEmpty && !vm.isBusy && !vm.showCapturesOverlay)
 
                 Button("Salvar Todas em Pasta…") {
                     vm.saveAllToFolder()
@@ -119,6 +136,7 @@ struct UishotApp: App {
                     vm.openRouteCrawlSheet()
                 }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
+                .disabled(vm.captureChannel == .desktop)
 
                 Button(vm.isRecordingFlow ? "Parar Gravação de Fluxo" : "Gravar Fluxo (Prints + GIF)") {
                     if vm.isRecordingFlow {
@@ -128,7 +146,7 @@ struct UishotApp: App {
                     }
                 }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
-                .disabled(!vm.isLiveActive && !vm.isRecordingFlow)
+                .disabled(!vm.canRecord && !vm.isRecordingFlow)
 
                 Button("Marcar Tela no Fluxo") {
                     vm.markManualFlowStep()
@@ -391,19 +409,19 @@ struct UishotApp: App {
                     vm.reloadPreview()
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(!vm.isLiveActive)
+                .disabled(vm.captureChannel == .desktop || !vm.isLiveActive)
 
                 Button("Voltar") {
                     vm.goBack()
                 }
                 .keyboardShortcut("[", modifiers: [.command])
-                .disabled(!vm.isLiveActive || !vm.canGoBack)
+                .disabled(vm.captureChannel == .desktop || !vm.isLiveActive || !vm.canGoBack)
 
                 Button("Avançar") {
                     vm.goForward()
                 }
                 .keyboardShortcut("]", modifiers: [.command])
-                .disabled(!vm.isLiveActive || !vm.canGoForward)
+                .disabled(vm.captureChannel == .desktop || !vm.isLiveActive || !vm.canGoForward)
 
                 Divider()
 
@@ -473,10 +491,13 @@ struct UishotApp: App {
 
             // Visualizar
             CommandGroup(after: .sidebar) {
-                Button(vm.showCapturesOverlay ? "Ocultar Galeria de Capturas" : "Mostrar Galeria de Capturas") {
-                    vm.showCapturesOverlay.toggle()
+                Button(vm.showLibraryOverlay ? "Ocultar Biblioteca" : "Mostrar Biblioteca") {
+                    if vm.showLibraryOverlay {
+                        vm.showLibraryOverlay = false
+                    } else {
+                        vm.openLibraryOverview()
+                    }
                 }
-                .disabled(vm.shots.isEmpty && !vm.isBusy && !vm.showCapturesOverlay)
 
                 Button("Quick Look da Última Captura") {
                     vm.inspectLatestShot()

@@ -6,7 +6,7 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum PointerStyle: String, CaseIterable, Identifiable, Sendable {
+enum PointerStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     case agent
     case circle
     case standard
@@ -42,7 +42,7 @@ enum PointerStyle: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum PointerSize: String, CaseIterable, Identifiable, Sendable {
+enum PointerSize: String, CaseIterable, Identifiable, Codable, Sendable {
     case small
     case medium
     case large
@@ -66,7 +66,7 @@ enum PointerSize: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-struct PointerConfig: Equatable, Sendable {
+struct PointerConfig: Equatable, Codable, Sendable {
     var style: PointerStyle = .agent
     var hexColor: String = "#FF6543"
     var badgeText: String = "uishot"
@@ -287,7 +287,7 @@ struct RecordedClickEvent: Sendable {
     let cssPoint: CGPoint
 }
 
-enum FlowStepKind: String, Sendable {
+enum FlowStepKind: String, Codable, Sendable {
     case initial
     case click
     case navigation
@@ -326,6 +326,9 @@ struct RecordedFlowStep: Identifiable, Sendable {
 }
 
 struct RecordedFlowSession: Sendable {
+    let id: UUID
+    var name: String
+    var projectFolderURL: URL?
     let startedAt: Date
     let duration: TimeInterval
     let cssSize: CGSize
@@ -333,13 +336,51 @@ struct RecordedFlowSession: Sendable {
     let theme: String
     let presetId: String
     let pageColors: [String]
-    let audioURL: URL?
+    var audioURL: URL?
     var transcript: [TranscriptSegment]
     let pageFrames: [RecordedPageFrame]
     let cameraFrames: [RecordedCameraFrame]
     let cursorSamples: [RecordedCursorSample]
     let clickEvents: [RecordedClickEvent]
     var steps: [RecordedFlowStep]
+
+    init(
+        id: UUID = UUID(),
+        name: String = "Take",
+        projectFolderURL: URL? = nil,
+        startedAt: Date,
+        duration: TimeInterval,
+        cssSize: CGSize,
+        baseUrl: String,
+        theme: String,
+        presetId: String,
+        pageColors: [String],
+        audioURL: URL?,
+        transcript: [TranscriptSegment],
+        pageFrames: [RecordedPageFrame],
+        cameraFrames: [RecordedCameraFrame],
+        cursorSamples: [RecordedCursorSample],
+        clickEvents: [RecordedClickEvent],
+        steps: [RecordedFlowStep]
+    ) {
+        self.id = id
+        self.name = name
+        self.projectFolderURL = projectFolderURL
+        self.startedAt = startedAt
+        self.duration = duration
+        self.cssSize = cssSize
+        self.baseUrl = baseUrl
+        self.theme = theme
+        self.presetId = presetId
+        self.pageColors = pageColors
+        self.audioURL = audioURL
+        self.transcript = transcript
+        self.pageFrames = pageFrames
+        self.cameraFrames = cameraFrames
+        self.cursorSamples = cursorSamples
+        self.clickEvents = clickEvents
+        self.steps = steps
+    }
 
     nonisolated func cameraFrame(at timestamp: TimeInterval) -> RecordedCameraFrame? {
         guard !cameraFrames.isEmpty else { return nil }
@@ -727,66 +768,159 @@ enum RecordingQuality: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum FlowExportPreset: String, CaseIterable, Identifiable, Sendable {
-    case web
-    case retina
-    case ultra
+enum FlowVideoCodec: String, CaseIterable, Identifiable, Codable, Sendable {
+    case h264
+    case hevc
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .web: return "Web leve"
-        case .retina: return "Retina"
-        case .ultra: return "Ultra HD"
+        case .h264: return "H.264"
+        case .hevc: return "HEVC"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .h264: return "H.264"
+        case .hevc: return "HEVC (-35%)"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .h264: return "Máxima compatibilidade em navegadores e apps"
+        case .hevc: return "Arquivos menores com nitidez equivalente"
+        }
+    }
+
+    var bitrateFactor: Double {
+        switch self {
+        case .h264: return 1.0
+        case .hevc: return 0.65
+        }
+    }
+}
+
+struct FlowExportOptions: Equatable, Sendable {
+    var codec: FlowVideoCodec = .h264
+    var optimizeForWeb: Bool = true
+    var customMaxWidth: Int? = nil
+    var customFps: Int? = nil
+}
+
+enum FlowExportPreset: String, CaseIterable, Identifiable, Codable, Sendable {
+    case web
+    case social
+    case retina
+    case youtube
+    case ultra
+
+    var id: String { rawValue }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? ""
+        self = FlowExportPreset(rawValue: raw) ?? .retina
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    var label: String {
+        switch self {
+        case .web: return "Página web"
+        case .social: return "Chat e redes"
+        case .retina: return "Normal"
+        case .youtube: return "YouTube"
+        case .ultra: return "Máxima"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .web: return "globe"
+        case .social: return "paperplane"
+        case .retina: return "sparkles"
+        case .youtube: return "play.rectangle"
+        case .ultra: return "crown"
+        }
+    }
+
+    var badgeText: String {
+        switch self {
+        case .web: return "Mais leve"
+        case .social: return "Compacto"
+        case .retina: return "Padrão"
+        case .youtube: return "2K · 30 fps"
+        case .ultra: return "4K · Edição"
         }
     }
 
     var mp4MaxWidth: Int {
         switch self {
-        case .web: return 960
-        case .retina: return 1440
-        case .ultra: return 2560
+        case .web: return 1080
+        case .social: return 1280
+        case .retina: return 1920
+        case .youtube: return 2560
+        case .ultra: return 3840
         }
     }
 
     var mp4Fps: Int {
         switch self {
-        case .web: return 15
-        case .retina: return 20
+        case .web: return 20
+        case .social: return 24
+        case .retina: return 24
+        case .youtube: return 30
         case .ultra: return 30
         }
     }
 
     var mp4Bitrate: Int {
         switch self {
-        case .web: return 1_400_000
-        case .retina: return 4_500_000
-        case .ultra: return 9_000_000
+        case .web: return 1_100_000
+        case .social: return 2_400_000
+        case .retina: return 4_800_000
+        case .youtube: return 10_000_000
+        case .ultra: return 16_000_000
         }
     }
 
     var gifMaxWidth: Int {
         switch self {
         case .web: return 720
+        case .social: return 840
         case .retina: return 960
-        case .ultra: return 1280
+        case .youtube: return 1280
+        case .ultra: return 1440
         }
     }
 
     var gifFps: Int {
         switch self {
         case .web: return 12
+        case .social: return 15
         case .retina: return 15
+        case .youtube: return 20
         case .ultra: return 20
         }
     }
 
+    var defaultOptimizeForWeb: Bool {
+        self != .ultra
+    }
+
     var tooltip: String {
         switch self {
-        case .web: return "MP4 até 960px (15 fps) · GIF até 720px (12 fps). Ideal para sites e PRs."
-        case .retina: return "MP4 até 1440px (20 fps) · GIF até 960px (15 fps). Equilíbrio entre nitidez e peso."
-        case .ultra: return "MP4 até 2560px (30 fps) · GIF até 1280px (20 fps). Máxima definição."
+        case .web: return "Ideal para landing pages e docs: até 1080px, bitrate leve e carregamento rápido."
+        case .social: return "Bom para Slack, WhatsApp, PRs e redes sociais: compacto e nítido."
+        case .retina: return "Equilíbrio entre definição e tamanho para uso geral e apresentações."
+        case .youtube: return "Até 2K a 30 fps com bitrate alto, pronto para upload no YouTube e Vimeo."
+        case .ultra: return "Até 4K a 30 fps para arquivamento ou edição em outro programa."
         }
     }
 }
@@ -807,6 +941,253 @@ enum GifFrameRate: Int, CaseIterable, Identifiable, Sendable {
 
     var id: Int { rawValue }
     var label: String { "\(rawValue) fps" }
+}
+
+struct NormalizedCropRect: Equatable, Codable, Sendable {
+    var x: Double = 0
+    var y: Double = 0
+    var width: Double = 1
+    var height: Double = 1
+
+    static let full = NormalizedCropRect(x: 0, y: 0, width: 1, height: 1)
+
+    var isCropped: Bool {
+        x > 0.005 || y > 0.005 || width < 0.995 || height < 0.995
+    }
+
+    var clamped: NormalizedCropRect {
+        let minSize = 0.2
+        let w = max(minSize, min(1.0, width))
+        let h = max(minSize, min(1.0, height))
+        let cx = max(0.0, min(1.0 - w, x))
+        let cy = max(0.0, min(1.0 - h, y))
+        return NormalizedCropRect(x: cx, y: cy, width: w, height: h)
+    }
+
+    var cgRect: CGRect {
+        let c = clamped
+        return CGRect(x: c.x, y: c.y, width: c.width, height: c.height)
+    }
+}
+
+enum SegmentCaptionPosition: String, CaseIterable, Identifiable, Codable, Sendable {
+    case bottom
+    case center
+    case top
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .bottom: return "Inferior"
+        case .center: return "Centro"
+        case .top: return "Superior"
+        }
+    }
+}
+
+struct TimelineSegment: Identifiable, Equatable, Sendable {
+    let id: UUID
+    var start: TimeInterval
+    var end: TimeInterval
+    var isRemoved: Bool = false
+    var crop: NormalizedCropRect = .full
+    var zoomScale: Double = 1.0
+    var zoomFocusX: Double = 0.5
+    var zoomFocusY: Double = 0.5
+    var captionText: String = ""
+    var captionPosition: SegmentCaptionPosition = .bottom
+
+    var duration: TimeInterval { max(0, end - start) }
+
+    var hasVisualEdits: Bool {
+        crop.isCropped || zoomScale > 1.01 || !captionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func copyVisualProperties(from other: TimelineSegment) -> TimelineSegment {
+        var copy = self
+        copy.crop = other.crop
+        copy.zoomScale = other.zoomScale
+        copy.zoomFocusX = other.zoomFocusX
+        copy.zoomFocusY = other.zoomFocusY
+        copy.captionText = other.captionText
+        copy.captionPosition = other.captionPosition
+        return copy
+    }
+}
+
+enum SegmentFrameRenderer {
+    nonisolated static func visibleNormalizedRect(
+        for segment: TimelineSegment?,
+        ignoreCropAndZoom: Bool = false
+    ) -> CGRect {
+        guard !ignoreCropAndZoom, let segment else {
+            return CGRect(x: 0, y: 0, width: 1, height: 1)
+        }
+        let base = segment.crop.cgRect
+        let z = max(1.0, min(3.0, segment.zoomScale))
+        guard z > 1.01 else {
+            return base
+        }
+        let visW = max(0.08, base.width / z)
+        let visH = max(0.08, base.height / z)
+        let fx = max(0.0, min(1.0, segment.zoomFocusX))
+        let fy = max(0.0, min(1.0, segment.zoomFocusY))
+        let desiredMinX = fx - visW / 2
+        let desiredMinY = fy - visH / 2
+        let clampedX = max(base.minX, min(base.maxX - visW, desiredMinX))
+        let clampedY = max(base.minY, min(base.maxY - visH, desiredMinY))
+        return CGRect(x: clampedX, y: clampedY, width: visW, height: visH)
+    }
+
+    @discardableResult
+    nonisolated static func drawBaseAndPointer(
+        in ctx: CGContext,
+        outputRect: CGRect,
+        baseImage: CGImage,
+        session: RecordedFlowSession,
+        timestamp: TimeInterval,
+        pointerConfig: PointerConfig,
+        segment: TimelineSegment?,
+        ignoreCropAndZoom: Bool = false
+    ) -> CGRect {
+        let visNorm = visibleNormalizedRect(for: segment, ignoreCropAndZoom: ignoreCropAndZoom)
+        let isFull = visNorm.minX <= 0.002 && visNorm.minY <= 0.002 && visNorm.width >= 0.996 && visNorm.height >= 0.996
+
+        let renderRect: CGRect
+        let imageToDraw: CGImage
+
+        if isFull {
+            renderRect = outputRect
+            imageToDraw = baseImage
+        } else {
+            let imgW = CGFloat(max(1, baseImage.width))
+            let imgH = CGFloat(max(1, baseImage.height))
+            let pxX = max(0, min(imgW - 2, (visNorm.minX * imgW).rounded()))
+            let pxY = max(0, min(imgH - 2, (visNorm.minY * imgH).rounded()))
+            let pxW = max(2, min(imgW - pxX, (visNorm.width * imgW).rounded()))
+            let pxH = max(2, min(imgH - pxY, (visNorm.height * imgH).rounded()))
+            let pixelCrop = CGRect(x: pxX, y: pxY, width: pxW, height: pxH)
+            imageToDraw = baseImage.cropping(to: pixelCrop) ?? baseImage
+
+            // Fundo escuro discreto caso a proporção recortada difira do viewport.
+            ctx.saveGState()
+            ctx.setFillColor(CGColor(srgbRed: 0.05, green: 0.055, blue: 0.07, alpha: 1.0))
+            ctx.fill(outputRect)
+            ctx.restoreGState()
+
+            let cropW = CGFloat(max(1, imageToDraw.width))
+            let cropH = CGFloat(max(1, imageToDraw.height))
+            let fitScale = min(outputRect.width / cropW, outputRect.height / cropH)
+            let fitW = cropW * fitScale
+            let fitH = cropH * fitScale
+            renderRect = CGRect(
+                x: outputRect.midX - fitW / 2,
+                y: outputRect.midY - fitH / 2,
+                width: fitW,
+                height: fitH
+            )
+        }
+
+        ctx.saveGState()
+        ctx.addRect(renderRect)
+        ctx.clip()
+        ctx.draw(imageToDraw, in: renderRect)
+
+        let cursor = session.interpolatedCursor(at: timestamp)
+        let ripples = session.activeClickRipples(at: timestamp)
+        if isFull {
+            PointerOverlayRenderer.draw(
+                in: ctx,
+                rect: renderRect,
+                cssSize: session.cssSize,
+                cssPoint: cursor.isVisible ? cursor.point : nil,
+                isPressed: cursor.isPressed,
+                clickRipples: ripples,
+                config: pointerConfig
+            )
+        } else {
+            let cssW = max(1, session.cssSize.width)
+            let cssH = max(1, session.cssSize.height)
+            let offsetX = visNorm.minX * cssW
+            let offsetY = visNorm.minY * cssH
+            let adjCssSize = CGSize(width: max(1, visNorm.width * cssW), height: max(1, visNorm.height * cssH))
+            let adjPoint = cursor.isVisible ? CGPoint(x: cursor.point.x - offsetX, y: cursor.point.y - offsetY) : nil
+            let adjRipples: [(point: CGPoint, progress: CGFloat)] = ripples.map { r in
+                (CGPoint(x: r.point.x - offsetX, y: r.point.y - offsetY), r.progress)
+            }
+            PointerOverlayRenderer.draw(
+                in: ctx,
+                rect: renderRect,
+                cssSize: adjCssSize,
+                cssPoint: adjPoint,
+                isPressed: cursor.isPressed,
+                clickRipples: adjRipples,
+                config: pointerConfig
+            )
+        }
+        ctx.restoreGState()
+
+        return renderRect
+    }
+}
+
+enum FlowTimelineMapper {
+    nonisolated static func segment(at timestamp: TimeInterval, in segments: [TimelineSegment]) -> TimelineSegment? {
+        guard !segments.isEmpty else { return nil }
+        if let exact = segments.first(where: { timestamp >= $0.start && timestamp <= $0.end }) {
+            return exact
+        }
+        return segments.min(by: { abs($0.start - timestamp) < abs($1.start - timestamp) })
+    }
+    nonisolated static func normalizedSegments(
+        keptSegments: [ClosedRange<TimeInterval>]?,
+        trimRange: ClosedRange<TimeInterval>?,
+        fullDuration: TimeInterval
+    ) -> [ClosedRange<TimeInterval>] {
+        let safeFull = max(0.3, fullDuration)
+        if let keptSegments, !keptSegments.isEmpty {
+            let clamped = keptSegments.compactMap { seg -> ClosedRange<TimeInterval>? in
+                let lo = max(0, min(safeFull, seg.lowerBound))
+                let hi = max(lo, min(safeFull, seg.upperBound))
+                guard hi - lo >= 0.05 else { return nil }
+                return lo...hi
+            }.sorted { $0.lowerBound < $1.lowerBound }
+            if !clamped.isEmpty {
+                return clamped
+            }
+        }
+        let startTime = max(0, min(safeFull - 0.2, trimRange?.lowerBound ?? 0))
+        let endTime = max(startTime + 0.2, min(safeFull, trimRange?.upperBound ?? safeFull))
+        return [startTime...endTime]
+    }
+
+    nonisolated static func totalOutputDuration(
+        segments: [ClosedRange<TimeInterval>],
+        speed: Double
+    ) -> TimeInterval {
+        let clampedSpeed = max(0.25, min(4.0, speed))
+        let raw = segments.reduce(0.0) { $0 + max(0, $1.upperBound - $1.lowerBound) }
+        return max(0.2, raw / clampedSpeed)
+    }
+
+    nonisolated static func sourceTime(
+        forOutputTime outTime: TimeInterval,
+        segments: [ClosedRange<TimeInterval>],
+        speed: Double
+    ) -> TimeInterval {
+        guard !segments.isEmpty else { return max(0, outTime) }
+        let clampedSpeed = max(0.25, min(4.0, speed))
+        var remaining = max(0, outTime) * clampedSpeed
+        for seg in segments {
+            let segDur = max(0, seg.upperBound - seg.lowerBound)
+            if remaining <= segDur {
+                return seg.lowerBound + remaining
+            }
+            remaining -= segDur
+        }
+        return segments.last?.upperBound ?? 0
+    }
 }
 
 enum FlowExportError: LocalizedError {
@@ -946,6 +1327,101 @@ enum FlowExporter {
         _ = CGImageDestinationFinalize(dest)
     }
 
+    nonisolated static func writeTimelineFramePNG(
+        session: RecordedFlowSession,
+        timestamp: TimeInterval,
+        pointerConfig: PointerConfig,
+        webcamConfig: WebcamConfig,
+        subtitles: [TranscriptSegment],
+        includeSubtitles: Bool,
+        segment: TimelineSegment? = nil,
+        outputURL: URL,
+        thumbURL: URL?
+    ) throws -> (bytesLen: UInt64, pixelWidth: Int, pixelHeight: Int) {
+        guard let pageFrame = session.pageFrame(at: timestamp) ?? session.pageFrames.first,
+              let baseImage = decodeCGImage(from: pageFrame.jpegData) else {
+            throw FlowExportError.emptySession
+        }
+
+        let width = baseImage.width
+        let height = baseImage.height
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            throw FlowExportError.encodeFailed
+        }
+
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        ctx.interpolationQuality = .high
+        let renderRect = SegmentFrameRenderer.drawBaseAndPointer(
+            in: ctx,
+            outputRect: rect,
+            baseImage: baseImage,
+            session: session,
+            timestamp: timestamp,
+            pointerConfig: pointerConfig,
+            segment: segment
+        )
+
+        if webcamConfig.isVisible, let camFrame = session.cameraFrame(at: timestamp),
+           let decodedCam = decodeCGImage(from: camFrame.jpegData) {
+            let finalCam: CGImage
+            if webcamConfig.shape == .cutout && !WebcamPersonSegmenter.hasAlphaChannel(decodedCam) {
+                finalCam = WebcamPersonSegmenter.removeBackground(from: decodedCam) ?? decodedCam
+            } else {
+                finalCam = decodedCam
+            }
+            WebcamOverlayRenderer.draw(
+                in: ctx,
+                rect: renderRect,
+                image: finalCam,
+                config: webcamConfig,
+                borderHex: pointerConfig.hexColor
+            )
+        }
+
+        SubtitleOverlayRenderer.drawCaptions(
+            in: ctx,
+            rect: renderRect,
+            segment: segment,
+            subtitles: subtitles,
+            includeSubtitles: includeSubtitles,
+            timestamp: timestamp
+        )
+
+        guard let composed = ctx.makeImage() else {
+            throw FlowExportError.encodeFailed
+        }
+
+        guard let dest = CGImageDestinationCreateWithURL(
+            outputURL as CFURL,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ) else {
+            throw FlowExportError.destinationFailed
+        }
+        CGImageDestinationAddImage(dest, composed, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            throw FlowExportError.finalizeFailed
+        }
+
+        if let thumbURL {
+            writeThumbnail(from: composed, to: thumbURL, maxPixelSize: 420)
+        }
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: outputURL.path)
+        let bytesLen = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+        return (bytesLen, composed.width, composed.height)
+    }
+
     nonisolated static func exportGif(
         session: RecordedFlowSession,
         pointerConfig: PointerConfig,
@@ -954,6 +1430,10 @@ enum FlowExporter {
         includeSubtitles: Bool = false,
         maxWidth: Int,
         fps: Int,
+        trimRange: ClosedRange<TimeInterval>? = nil,
+        keptSegments: [ClosedRange<TimeInterval>]? = nil,
+        timelineSegments: [TimelineSegment] = [],
+        playbackSpeed: Double = 1.0,
         destinationURL: URL,
         onProgress: @Sendable (Double) -> Void
     ) throws -> URL {
@@ -967,11 +1447,16 @@ enum FlowExporter {
         let aspect = CGFloat(srcH) / max(1, CGFloat(srcW))
         let targetH = max(2, Int((CGFloat(targetW) * aspect).rounded()))
 
-        let totalDuration = max(0.3, session.duration)
+        let segments = FlowTimelineMapper.normalizedSegments(
+            keptSegments: keptSegments,
+            trimRange: trimRange,
+            fullDuration: session.duration
+        )
+        let clipDuration = FlowTimelineMapper.totalOutputDuration(segments: segments, speed: playbackSpeed)
         let maxFrames = 450
-        let rawCount = max(2, Int((totalDuration * Double(fps)).rounded(.up)))
+        let rawCount = max(2, Int((clipDuration * Double(fps)).rounded(.up)))
         let frameCount = min(maxFrames, rawCount)
-        let frameDelay = totalDuration / Double(frameCount)
+        let frameDelay = clipDuration / Double(frameCount)
 
         guard let dest = CGImageDestinationCreateWithURL(
             destinationURL as CFURL,
@@ -1017,7 +1502,8 @@ enum FlowExporter {
         var cachedCamImage: CGImage?
 
         for idx in 0..<frameCount {
-            let t = min(totalDuration, Double(idx) * frameDelay)
+            let outT = Double(idx) * frameDelay
+            let t = FlowTimelineMapper.sourceTime(forOutputTime: outT, segments: segments, speed: playbackSpeed)
             if let pageFrame = session.pageFrame(at: t) {
                 if pageFrame.timestamp != cachedFrameTimestamp {
                     if let decoded = decodeCGImage(from: pageFrame.jpegData) {
@@ -1028,7 +1514,16 @@ enum FlowExporter {
             }
 
             ctx.clear(rect)
-            ctx.draw(cachedPageImage, in: rect)
+            let activeSeg = FlowTimelineMapper.segment(at: t, in: timelineSegments)
+            let renderRect = SegmentFrameRenderer.drawBaseAndPointer(
+                in: ctx,
+                outputRect: rect,
+                baseImage: cachedPageImage,
+                session: session,
+                timestamp: t,
+                pointerConfig: pointerConfig,
+                segment: activeSeg
+            )
 
             if webcamConfig.isVisible, let camFrame = session.cameraFrame(at: t) {
                 if camFrame.timestamp != cachedCamTimestamp {
@@ -1046,7 +1541,7 @@ enum FlowExporter {
                 if let camImg = cachedCamImage {
                     WebcamOverlayRenderer.draw(
                         in: ctx,
-                        rect: rect,
+                        rect: renderRect,
                         image: camImg,
                         config: webcamConfig,
                         borderHex: pointerConfig.hexColor
@@ -1054,21 +1549,14 @@ enum FlowExporter {
                 }
             }
 
-            let cursor = session.interpolatedCursor(at: t)
-            let ripples = session.activeClickRipples(at: t)
-            PointerOverlayRenderer.draw(
+            SubtitleOverlayRenderer.drawCaptions(
                 in: ctx,
-                rect: rect,
-                cssSize: session.cssSize,
-                cssPoint: cursor.isVisible ? cursor.point : nil,
-                isPressed: cursor.isPressed,
-                clickRipples: ripples,
-                config: pointerConfig
+                rect: renderRect,
+                segment: activeSeg,
+                subtitles: subtitles,
+                includeSubtitles: includeSubtitles,
+                timestamp: t
             )
-
-            if includeSubtitles, let caption = SubtitleOverlayRenderer.activeText(in: subtitles, at: t) {
-                SubtitleOverlayRenderer.draw(in: ctx, rect: rect, text: caption)
-            }
 
             if let composed = ctx.makeImage() {
                 CGImageDestinationAddImage(dest, composed, frameProps as CFDictionary)
@@ -1109,5 +1597,15 @@ enum FlowExporter {
         let mins = total / 60
         let secs = total % 60
         return String(format: "%02d:%02d", mins, secs)
+    }
+
+    nonisolated static func formatTimecode(_ seconds: TimeInterval) -> String {
+        let clamped = max(0, seconds)
+        let tenths = Int((clamped * 10.0).rounded(.down))
+        let d = tenths % 10
+        let totalSecs = tenths / 10
+        let mins = totalSecs / 60
+        let secs = totalSecs % 60
+        return String(format: "%02d:%02d.%d", mins, secs, d)
     }
 }

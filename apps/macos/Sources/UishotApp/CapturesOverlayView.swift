@@ -3,7 +3,10 @@ import ImageIO
 import SwiftUI
 
 @MainActor
-private func shotCardTitle(for shot: StudioShot, vm: StudioViewModel) -> String {
+func shotCardTitle(for shot: StudioShot, vm: StudioViewModel) -> String {
+    if let custom = shot.customName, !custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        return custom
+    }
     switch shot.presetId {
     case "custom":
         return "Personalizado · \(String(shot.pixelWidth))×\(String(shot.pixelHeight))"
@@ -292,12 +295,12 @@ struct CapturesOverlayView: View {
 
     private func closeOverlay() {
         withAnimation(.easeOut(duration: 0.16)) {
-            vm.showCapturesOverlay = false
+            vm.showLibraryOverlay = false
         }
     }
 }
 
-private struct ExpandedShotStageView: View {
+struct ExpandedShotStageView: View {
     let shot: StudioShot
     let vm: StudioViewModel
     let canNavigate: Bool

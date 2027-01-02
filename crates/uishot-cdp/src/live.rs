@@ -19,6 +19,9 @@ use crate::browser::{resolve_browser, BrowserProcess};
 use crate::protocol::CdpConnection;
 use crate::CdpError;
 
+const DEFAULT_LIVE_SCALE: f64 = 2.0;
+const DEFAULT_LIVE_JPEG_QUALITY: u8 = 90;
+
 #[derive(Debug, Clone)]
 pub struct PointInspection {
     pub label: Option<String>,
@@ -163,7 +166,7 @@ impl LiveSession {
             EmulationConfig {
                 width,
                 height,
-                scale: 1.0,
+                scale: DEFAULT_LIVE_SCALE,
                 mobile,
                 theme,
             },
@@ -174,8 +177,8 @@ impl LiveSession {
         let state = Arc::new(Mutex::new(LiveViewportState {
             width,
             height,
-            scale: 1.0,
-            jpeg_quality: 82,
+            scale: DEFAULT_LIVE_SCALE,
+            jpeg_quality: DEFAULT_LIVE_JPEG_QUALITY,
             mobile,
             theme,
             current_url: url.to_string(),
@@ -281,7 +284,9 @@ impl LiveSession {
             op_lock: Arc::new(Mutex::new(())),
         };
 
-        session.start_screencast(width, height, 1.0, 82).await?;
+        session
+            .start_screencast(width, height, DEFAULT_LIVE_SCALE, DEFAULT_LIVE_JPEG_QUALITY)
+            .await?;
         if !url.is_empty() && url != "about:blank" {
             session.navigate(url).await?;
         }

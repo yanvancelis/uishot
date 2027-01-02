@@ -12,11 +12,13 @@ struct PresetSidebarView: View {
         Group {
             if vm.toolbarActionMode == .record {
                 RecordingSidebarContent(vm: vm)
+            } else if vm.captureChannel == .desktop {
+                DesktopCaptureSidebarContent(vm: vm)
             } else {
                 captureSidebarContent
             }
         }
-        .background(.ultraThinMaterial)
+        .modifier(SidebarSurfaceModifier())
     }
 
     private var captureSidebarContent: some View {
@@ -25,14 +27,11 @@ struct PresetSidebarView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     // Escala
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 3) {
                             Text("Escala")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(.secondary)
-                            Image(systemName: "info.circle")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary.opacity(0.75))
-                                .help("1x usa resolução padrão (arquivos menores).\n2x é o padrão de telas Retina.\n3x é ideal para telas Super Retina e impressão.")
+                            InfoTooltipIcon(text: "1x usa resolução padrão (arquivos menores).\n2x é o padrão de telas Retina.\n3x é ideal para telas Super Retina e impressão.")
                         }
                         .padding(.horizontal, 8)
 
@@ -165,8 +164,12 @@ struct PresetSidebarView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
                             .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Color.primary.opacity(0.04))
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(Color.primary.opacity(0.055))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
                             )
                             .padding(.horizontal, 6)
                             .padding(.top, 2)
@@ -175,14 +178,11 @@ struct PresetSidebarView: View {
 
                     // Área de captura
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 3) {
                             Text("Área")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(.secondary)
-                            Image(systemName: "info.circle")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary.opacity(0.75))
-                                .help("Por padrão captura apenas a tela visível. Ative Página inteira para capturar toda a altura vertical.")
+                            InfoTooltipIcon(text: "Por padrão captura apenas a tela visível. Ative Página inteira para capturar toda a altura vertical.")
                         }
                         .padding(.horizontal, 8)
                         .padding(.bottom, 4)
@@ -244,24 +244,33 @@ struct PresetSidebarView: View {
                     .foregroundStyle(.secondary))
                     .font(.system(size: 11))
 
-                if vm.shots.isEmpty {
-                    Text("Mantidas na sessão até fechar")
+                if vm.shots.isEmpty && vm.sessions.isEmpty {
+                    Text("Salvo automaticamente por sessão")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                } else {
+                } else if !vm.shots.isEmpty {
                     Button {
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                            vm.showCapturesOverlay = true
-                        }
+                        vm.openActiveSessionInLibrary()
                     } label: {
-                        Text("\(vm.shots.count) na sessão · Ver capturas")
+                        Text("\(vm.shots.count) na sessão · Ver sessão")
                             .font(.system(size: 11))
                             .foregroundStyle(Color.uishotAccent)
                             .lineLimit(1)
                     }
                     .buttonStyle(.plain)
-                    .help("Ver capturas da sessão (⌘G)")
+                    .help("Abrir sessão na biblioteca (⌘G)")
+                } else {
+                    Button {
+                        vm.openLibraryOverview()
+                    } label: {
+                        Text("\(vm.sessions.count) \(vm.sessions.count == 1 ? "sessão" : "sessões") · Ver biblioteca")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.uishotAccent)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Abrir biblioteca de sessões (⌘G)")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -308,6 +317,223 @@ struct PresetSidebarView: View {
     }
 }
 
+private struct DesktopCaptureSidebarContent: View {
+    @Bindable var vm: StudioViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    // Origem selecionada
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Origem")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+
+                        DesktopSidebarTargetCard(vm: vm)
+                            .padding(.horizontal, 8)
+                    }
+
+                    // Escala (1x / 2x)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 3) {
+                            Text("Escala")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            InfoTooltipIcon(text: "1x gera arquivos menores em resolução lógica.\n2x captura em alta nitidez Retina.")
+                        }
+                        .padding(.horizontal, 8)
+
+                        SidebarSegmentedControl(
+                            options: [DesktopScaleOption.one, DesktopScaleOption.two],
+                            selection: Binding(
+                                get: { vm.desktopScale == 1 ? .one : .two },
+                                set: { vm.desktopScale = $0.rawValue }
+                            ),
+                            label: { $0.label },
+                            fontSize: 12
+                        )
+                        .padding(.horizontal, 8)
+                    }
+
+                    // Aparência da janela
+                    if vm.desktopTarget?.isWindow != false {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Aparência da janela")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
+
+                            Toggle("Incluir sombra da janela", isOn: $vm.desktopIncludeWindowShadow)
+                                .toggleStyle(.switch)
+                                .controlSize(.mini)
+                                .font(.system(size: 11.5))
+                                .padding(.horizontal, 8)
+                                .onChange(of: vm.desktopIncludeWindowShadow) { _, _ in
+                                    vm.updateDesktopWindowPreviewSettings()
+                                }
+
+                            Toggle("Fundo opaco", isOn: $vm.desktopOpaqueWindowBackground)
+                                .toggleStyle(.switch)
+                                .controlSize(.mini)
+                                .font(.system(size: 11.5))
+                                .padding(.horizontal, 8)
+                        }
+                    }
+
+                    // Cursor
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Cursor")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+
+                        Toggle("Capturar cursor do sistema", isOn: $vm.desktopShowSystemCursorInShot)
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                            .font(.system(size: 11.5))
+                            .padding(.horizontal, 8)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 2) {
+                if let target = vm.desktopTarget {
+                    Text(target.isDisplay ? "Tela inteira pronta para captura" : "Janela pronta para captura")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.primary)
+                } else {
+                    Text("Escolha uma janela ou tela")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+
+                if !vm.sessions.isEmpty {
+                    Button {
+                        vm.openLibraryOverview()
+                    } label: {
+                        Text("\(vm.sessions.count) \(vm.sessions.count == 1 ? "sessão" : "sessões") · Ver biblioteca")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.uishotAccent)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text("Salvo automaticamente por sessão")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+        }
+    }
+}
+
+private enum DesktopScaleOption: Int, Identifiable, Hashable {
+    case one = 1
+    case two = 2
+
+    var id: Int { rawValue }
+    var label: String { "\(rawValue)x" }
+}
+
+private struct DesktopSidebarTargetCard: View {
+    @Bindable var vm: StudioViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let target = vm.desktopTarget {
+                HStack(spacing: 8) {
+                    if let icon = target.icon {
+                        Image(nsImage: icon)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 24, height: 24)
+                            .cornerRadius(5)
+                    } else {
+                        Image(systemName: target.sfSymbolName)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Color.uishotAccent)
+                            .frame(width: 24, height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.uishotAccent.opacity(0.14))
+                            )
+                    }
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(target.displayName)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                        Text(target.subtitle)
+                            .font(.system(size: 10.5).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+            } else {
+                Text("Nenhuma origem selecionada")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
+
+            Button {
+                vm.openDesktopPicker()
+            } label: {
+                Text("Trocar janela ou tela…")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(0.08))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+                    )
+            }
+            .buttonStyle(.plain)
+
+            if vm.desktopTarget?.isDisplay == true {
+                Button {
+                    vm.enterDesktopFloatingHUD(hideMainWindow: true)
+                } label: {
+                    Text("Abrir HUD flutuante")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.uishotBrand)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.055))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
+        )
+    }
+}
+
 private struct RecordingSidebarContent: View {
     @Bindable var vm: StudioViewModel
     @State private var hexDraft: String = "#FF6543"
@@ -318,22 +544,23 @@ private struct RecordingSidebarContent: View {
                 VStack(alignment: .leading, spacing: 18) {
                     // Qualidade da gravação (mesmo padrão visual da Escala)
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 3) {
                             Text("Qualidade")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(.secondary)
-                            Image(systemName: "info.circle")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary.opacity(0.75))
-                                .help("Web: 1x a 15 fps (mais leve para sites).\nAlta: 2x Retina a 20 fps (nitidez ideal).\nUltra: 2x Retina a 30 fps (definição máxima).")
+                            InfoTooltipIcon(text: "Web: 1x a 15 fps (mais leve para sites).\nAlta: 2x Retina a 20 fps (nitidez ideal).\nUltra: 2x Retina a 30 fps (definição máxima).")
                         }
                         .padding(.horizontal, 8)
 
-                        RecordingQualityControl(
+                        SidebarSegmentedControl(
+                            options: RecordingQuality.allCases,
                             selection: Binding(
                                 get: { vm.recordingQuality },
                                 set: { vm.setRecordingQuality($0) }
-                            )
+                            ),
+                            label: { $0.label },
+                            fontSize: 12,
+                            tooltip: { $0.tooltip }
                         )
                         .disabled(vm.isRecordingFlow)
                         .padding(.horizontal, 8)
@@ -376,27 +603,27 @@ private struct RecordingSidebarContent: View {
                                 .labelsHidden()
                                 .controlSize(.small)
 
-                                Button {
+                                SidebarIconCircleButton(
+                                    systemName: "arrow.clockwise",
+                                    tooltip: "Atualizar câmeras"
+                                ) {
                                     vm.refreshCameraInputDevices()
-                                } label: {
-                                    Image(systemName: "arrow.clockwise")
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(.secondary)
                                 }
-                                .buttonStyle(.plain)
-                                .help("Atualizar câmeras")
                             }
                             .padding(.horizontal, 8)
 
                             ZStack {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .fill(Color.primary.opacity(0.06))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
+                                    )
 
                                 if let camImage = vm.liveWebcamImage {
                                     SidebarWebcamPreviewView(
                                         image: camImage,
-                                        config: vm.webcamConfig,
-                                        borderHex: vm.pointerConfig.hexColor
+                                        mirrorHorizontally: vm.webcamConfig.mirrorHorizontally
                                     )
                                 } else if let warn = vm.cameraWarning {
                                     VStack(spacing: 4) {
@@ -421,90 +648,6 @@ private struct RecordingSidebarContent: View {
                                 }
                             }
                             .frame(height: 124)
-                            .padding(.horizontal, 8)
-
-                            VStack(alignment: .leading, spacing: 8) {
-                                if vm.webcamConfig.shape == .cutout {
-                                    HStack(spacing: 4) {
-                                        let isLeft = (vm.webcamConfig.corner == .bottomLeft || vm.webcamConfig.corner == .topLeft)
-                                        Button {
-                                            vm.webcamConfig.corner = .bottomLeft
-                                        } label: {
-                                            Text("Esquerda")
-                                                .font(.system(size: 11.5, weight: isLeft ? .semibold : .medium))
-                                                .foregroundStyle(isLeft ? .white : .primary)
-                                                .frame(maxWidth: .infinity)
-                                                .frame(height: 24)
-                                                .background(
-                                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                                        .fill(isLeft ? Color.uishotBrand : Color.primary.opacity(0.06))
-                                                )
-                                        }
-                                        .buttonStyle(.plain)
-
-                                        Button {
-                                            vm.webcamConfig.corner = .bottomRight
-                                        } label: {
-                                            Text("Direita")
-                                                .font(.system(size: 11.5, weight: !isLeft ? .semibold : .medium))
-                                                .foregroundStyle(!isLeft ? .white : .primary)
-                                                .frame(maxWidth: .infinity)
-                                                .frame(height: 24)
-                                                .background(
-                                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                                        .fill(!isLeft ? Color.uishotBrand : Color.primary.opacity(0.06))
-                                                )
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                } else {
-                                    HStack(spacing: 4) {
-                                        ForEach(WebcamCorner.allCases) { corner in
-                                            let isSelected = vm.webcamConfig.corner == corner
-                                            Button {
-                                                vm.webcamConfig.corner = corner
-                                            } label: {
-                                                Text(corner.symbol)
-                                                    .font(.system(size: 12, weight: .semibold))
-                                                    .foregroundStyle(isSelected ? .white : .primary)
-                                                    .frame(maxWidth: .infinity)
-                                                    .frame(height: 24)
-                                                    .background(
-                                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                                            .fill(isSelected ? Color.uishotBrand : Color.primary.opacity(0.06))
-                                                    )
-                                            }
-                                            .buttonStyle(.plain)
-                                            .help(corner.label)
-                                        }
-                                    }
-                                }
-
-                                Picker("", selection: $vm.webcamConfig.shape) {
-                                    ForEach(WebcamShape.allCases) { shape in
-                                        Text(shape.label).tag(shape)
-                                    }
-                                }
-                                .labelsHidden()
-                                .pickerStyle(.segmented)
-                                .controlSize(.small)
-
-                                Picker("", selection: $vm.webcamConfig.size) {
-                                    ForEach(WebcamSize.allCases) { size in
-                                        Text(size.label).tag(size)
-                                    }
-                                }
-                                .labelsHidden()
-                                .pickerStyle(.segmented)
-                                .controlSize(.small)
-
-                                if vm.webcamConfig.shape != .cutout {
-                                    Toggle("Borda na cor da marca", isOn: $vm.webcamConfig.showColoredBorder)
-                                        .toggleStyle(.switch)
-                                        .controlSize(.mini)
-                                        .font(.system(size: 11.5))
-                                }
-                            }
                             .padding(.horizontal, 8)
                         }
                     }
@@ -546,15 +689,12 @@ private struct RecordingSidebarContent: View {
                                 .labelsHidden()
                                 .controlSize(.small)
 
-                                Button {
+                                SidebarIconCircleButton(
+                                    systemName: "arrow.clockwise",
+                                    tooltip: "Atualizar microfones"
+                                ) {
                                     vm.refreshAudioInputDevices()
-                                } label: {
-                                    Image(systemName: "arrow.clockwise")
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(.secondary)
                                 }
-                                .buttonStyle(.plain)
-                                .help("Atualizar microfones")
                             }
                             .padding(.horizontal, 8)
 
@@ -580,25 +720,12 @@ private struct RecordingSidebarContent: View {
                             spacing: 6
                         ) {
                             ForEach(PointerStyle.allCases) { style in
-                                let isSelected = vm.pointerConfig.style == style
-                                Button {
+                                SidebarPointerStyleButton(
+                                    style: style,
+                                    isSelected: vm.pointerConfig.style == style
+                                ) {
                                     vm.pointerConfig.style = style
-                                } label: {
-                                    VStack(spacing: 3) {
-                                        Image(systemName: style.iconName)
-                                            .font(.system(size: 12.5, weight: .medium))
-                                        Text(style.shortLabel)
-                                            .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
-                                    }
-                                    .foregroundStyle(isSelected ? .white : .primary)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 44)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .fill(isSelected ? Color.uishotBrand : Color.primary.opacity(0.06))
-                                    )
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                         .padding(.horizontal, 8)
@@ -610,16 +737,13 @@ private struct RecordingSidebarContent: View {
                                         .font(.system(size: 10.5, weight: .medium))
                                         .foregroundStyle(.secondary)
                                     Spacer()
-                                    if vm.isLiveActive {
-                                        Button {
+                                    if vm.captureChannel == .browser && vm.isLiveActive {
+                                        SidebarIconCircleButton(
+                                            systemName: "eyedropper",
+                                            tooltip: "Recapturar cores da página"
+                                        ) {
                                             vm.refreshPagePrimaryColors()
-                                        } label: {
-                                            Image(systemName: "eyedropper")
-                                                .font(.system(size: 10))
-                                                .foregroundStyle(.secondary)
                                         }
-                                        .buttonStyle(.plain)
-                                        .help("Recapturar cores da página")
                                     }
                                 }
 
@@ -651,7 +775,7 @@ private struct RecordingSidebarContent: View {
                                     TextField("#FF6543", text: $hexDraft)
                                         .textFieldStyle(.roundedBorder)
                                         .controlSize(.small)
-                                        .font(.system(size: 11, design: .monospaced))
+                                        .font(.system(size: 11))
                                         .onChange(of: hexDraft) { _, newValue in
                                             if let normalized = PointerColorUtils.normalizeHex(newValue) {
                                                 vm.pointerConfig.hexColor = normalized
@@ -684,14 +808,12 @@ private struct RecordingSidebarContent: View {
                         }
 
                         if vm.pointerConfig.style != .hidden {
-                            Picker("", selection: $vm.pointerConfig.size) {
-                                ForEach(PointerSize.allCases) { size in
-                                    Text(size.label).tag(size)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.segmented)
-                            .controlSize(.small)
+                            SidebarSegmentedControl(
+                                options: PointerSize.allCases,
+                                selection: $vm.pointerConfig.size,
+                                label: { $0.label },
+                                fontSize: 12
+                            )
                             .padding(.horizontal, 8)
 
                             Toggle("Onda no clique", isOn: $vm.pointerConfig.showClickRipple)
@@ -702,31 +824,49 @@ private struct RecordingSidebarContent: View {
                         }
                     }
 
-                    // Enquadramento rápido do preview
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Enquadramento")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
+                    // Enquadramento rápido (Web) ou Origem da tela (Desktop)
+                    if vm.captureChannel == .desktop {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Origem da tela")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
 
-                        LazyVGrid(
-                            columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
-                            spacing: 6
-                        ) {
-                            viewportButton(id: "window", label: "Janela", icon: "macwindow") {
-                                vm.selectWindowPreview()
-                            }
-                            viewportButton(id: "mobile-app", label: "Mobile", icon: "iphone") {
-                                vm.selectPreviewPreset("mobile-app")
-                            }
-                            viewportButton(id: "tablet-app", label: "Tablet", icon: "ipad") {
-                                vm.selectPreviewPreset("tablet-app")
-                            }
-                            viewportButton(id: "desktop-app", label: "Desktop", icon: "desktopcomputer") {
-                                vm.selectPreviewPreset("desktop-app")
-                            }
+                            DesktopSidebarTargetCard(vm: vm)
+                                .padding(.horizontal, 8)
+
+                            Toggle("Ocultar cursor do macOS", isOn: $vm.desktopHideSystemCursorInRecording)
+                                .toggleStyle(.switch)
+                                .controlSize(.mini)
+                                .font(.system(size: 11.5))
+                                .padding(.horizontal, 8)
                         }
-                        .padding(.horizontal, 8)
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Enquadramento")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
+
+                            LazyVGrid(
+                                columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
+                                spacing: 6
+                            ) {
+                                viewportButton(id: "window", label: "Janela", icon: "macwindow") {
+                                    vm.selectWindowPreview()
+                                }
+                                viewportButton(id: "mobile-app", label: "Mobile", icon: "iphone") {
+                                    vm.selectPreviewPreset("mobile-app")
+                                }
+                                viewportButton(id: "tablet-app", label: "Tablet", icon: "ipad") {
+                                    vm.selectPreviewPreset("tablet-app")
+                                }
+                                viewportButton(id: "desktop-app", label: "Desktop", icon: "desktopcomputer") {
+                                    vm.selectPreviewPreset("desktop-app")
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                        }
                     }
                 }
                 .padding(.horizontal, 10)
@@ -745,13 +885,27 @@ private struct RecordingSidebarContent: View {
                         Text("Gravando \(FlowExporter.formatDuration(vm.recordingElapsed)) · \(vm.recordedStepsCount) \(vm.recordedStepsCount == 1 ? "passo" : "passos")")
                             .font(.system(size: 11, weight: .medium).monospacedDigit())
                     }
+                } else if vm.captureChannel == .desktop {
+                    Text(vm.canRecord ? "Pronto para gravar · ⌘⇧G" : "Escolha uma janela ou tela")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                 } else {
                     Text(vm.isLiveActive ? "Pronto para gravar · ⌘⇧G" : "Abra um site para gravar")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
 
-                if vm.lastRecordedFlow != nil && !vm.isRecordingFlow {
+                if !vm.sessions.isEmpty && !vm.isRecordingFlow {
+                    Button {
+                        vm.openLibraryOverview()
+                    } label: {
+                        Text("\(vm.sessions.count) \(vm.sessions.count == 1 ? "sessão" : "sessões") · Ver biblioteca")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.uishotAccent)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                } else if vm.lastRecordedFlow != nil && !vm.isRecordingFlow {
                     Button("Abrir último fluxo") {
                         vm.openLastRecordedFlow()
                     }
@@ -775,72 +929,429 @@ private struct RecordingSidebarContent: View {
     }
 
     private func viewportButton(id: String, label: String, icon: String, action: @escaping () -> Void) -> some View {
-        let isSelected = vm.previewPresetId == id
-        return Button(action: action) {
+        SidebarViewportPillButton(
+            label: label,
+            icon: icon,
+            isSelected: vm.previewPresetId == id,
+            action: action
+        )
+    }
+}
+
+private struct SidebarSurfaceModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content
+        } else {
+            content
+                .background(.ultraThinMaterial)
+        }
+    }
+}
+
+private struct SidebarIconCircleButton: View {
+    let systemName: String
+    let tooltip: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .frame(width: 24, height: 24)
+                .background(
+                    Circle()
+                        .fill(isHovered ? Color.primary.opacity(0.09) : Color.clear)
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .help(tooltip)
+    }
+}
+
+private struct SidebarPointerStyleButton: View {
+    let style: PointerStyle
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: style.iconName)
+                    .font(.system(size: 12.5, weight: .medium))
+                Text(style.shortLabel)
+                    .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+            }
+            .foregroundStyle(isSelected ? .white : .primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 46)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? Color.uishotBrand
+                            : Color.primary.opacity(isHovered ? 0.10 : 0.065)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? Color.white.opacity(0.22) : Color.primary.opacity(0.09),
+                        lineWidth: 0.75
+                    )
+            )
+            .shadow(color: isSelected ? .black.opacity(0.16) : .clear, radius: 2.5, y: 1)
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
+private struct SidebarViewportPillButton: View {
+    let label: String
+    let icon: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: icon)
                     .font(.system(size: 11))
                 Text(label)
-                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
             }
             .foregroundStyle(isSelected ? .white : .primary)
             .frame(maxWidth: .infinity)
-            .frame(height: 28)
+            .frame(height: 32)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isSelected ? Color.uishotBrand : Color.primary.opacity(0.06))
+                Capsule(style: .continuous)
+                    .fill(
+                        isSelected
+                            ? Color.uishotBrand
+                            : Color.primary.opacity(isHovered ? 0.10 : 0.065)
+                    )
             )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        isSelected ? Color.white.opacity(0.22) : Color.primary.opacity(0.09),
+                        lineWidth: 0.75
+                    )
+            )
+            .shadow(color: isSelected ? .black.opacity(0.16) : .clear, radius: 2.5, y: 1)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovered = hovering
+        }
     }
 }
 
-private struct RecordingQualityControl: View {
-    @Binding var selection: RecordingQuality
-    @Namespace private var qualityNamespace
+struct SidebarSegmentedControl<Option: Identifiable & Hashable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    let label: (Option) -> String
+    var fontSize: CGFloat = 12
+    var tooltip: (Option) -> String? = { _ in nil }
+    @Namespace private var activeNamespace
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(RecordingQuality.allCases) { quality in
-                let isSelected = selection == quality
-                Button {
+            ForEach(options) { option in
+                let isSelected = selection == option
+                let button = Button {
                     withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
-                        selection = quality
+                        selection = option
                     }
                 } label: {
-                    Text(quality.label)
-                        .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                    Text(label(option))
+                        .font(.system(size: fontSize, weight: isSelected ? .semibold : .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                        .padding(.horizontal, 3)
                         .foregroundStyle(isSelected ? .white : .primary)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 26)
+                        .frame(height: 28)
                         .background {
                             if isSelected {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                Capsule(style: .continuous)
                                     .fill(Color.uishotBrand)
-                                    .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
-                                    .matchedGeometryEffect(id: "recordingQualityActive", in: qualityNamespace)
+                                    .overlay(
+                                        Capsule(style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
+                                    )
+                                    .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
+                                    .matchedGeometryEffect(id: "sidebarSegmentActive", in: activeNamespace)
                             }
                         }
-                        .contentShape(Rectangle())
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-                .help(quality.tooltip)
+
+                if let tip = tooltip(option) {
+                    button.help(tip)
+                } else {
+                    button
+                }
             }
         }
-        .padding(2.5)
+        .padding(3)
         .frame(maxWidth: .infinity)
+        .frame(height: 34)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(0.08))
+            Capsule(style: .continuous)
+                .fill(Color.primary.opacity(0.07))
         )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
+        )
+    }
+}
+
+struct InfoTooltipIcon: View {
+    let text: String
+
+    var body: some View {
+        InfoTooltipAnchorView(text: text)
+            .frame(width: 18, height: 18)
+            .accessibilityLabel(text)
+    }
+}
+
+private struct InfoTooltipAnchorView: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> InfoTooltipNSView {
+        InfoTooltipNSView(text: text)
+    }
+
+    func updateNSView(_ nsView: InfoTooltipNSView, context: Context) {
+        nsView.updateText(text)
+    }
+
+    static func dismantleNSView(_ nsView: InfoTooltipNSView, coordinator: ()) {
+        nsView.hideTooltip()
+    }
+}
+
+@MainActor
+private final class InfoTooltipNSView: NSView {
+    private var tooltipText: String
+    private var trackingArea: NSTrackingArea?
+    private var showWorkItem: DispatchWorkItem?
+    private var tooltipPanel: NSPanel?
+    private var tooltipLabel: NSTextField?
+    private var isHovered = false
+    private let iconView = NSImageView()
+
+    init(text: String) {
+        self.tooltipText = text
+        super.init(frame: NSRect(x: 0, y: 0, width: 18, height: 18))
+        wantsLayer = true
+
+        let config = NSImage.SymbolConfiguration(pointSize: 11.5, weight: .regular)
+        let image = NSImage(systemSymbolName: "info.circle", accessibilityDescription: text)?
+            .withSymbolConfiguration(config)
+        iconView.image = image
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.contentTintColor = NSColor.secondaryLabelColor.withAlphaComponent(0.8)
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(iconView)
+
+        NSLayoutConstraint.activate([
+            iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 13),
+            iconView.heightAnchor.constraint(equalToConstant: 13),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func updateText(_ newText: String) {
+        guard tooltipText != newText else { return }
+        tooltipText = newText
+        iconView.image?.accessibilityDescription = newText
+        if let panel = tooltipPanel, panel.isVisible {
+            showTooltip()
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        isHovered = true
+        iconView.contentTintColor = NSColor.labelColor
+        scheduleShow()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        isHovered = false
+        iconView.contentTintColor = NSColor.secondaryLabelColor.withAlphaComponent(0.8)
+        hideTooltip()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        showWorkItem?.cancel()
+        showWorkItem = nil
+        showTooltip()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            hideTooltip()
+        }
+    }
+
+    private func scheduleShow() {
+        showWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isHovered else { return }
+                self.showTooltip()
+            }
+        }
+        showWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+    }
+
+    private func showTooltip() {
+        guard let hostWindow = window else { return }
+
+        let maxTextWidth: CGFloat = 230
+        let padX: CGFloat = 10
+        let padY: CGFloat = 8
+
+        let panel: NSPanel
+        let label: NSTextField
+        let visualView: NSVisualEffectView
+
+        if let existingPanel = tooltipPanel,
+           let existingLabel = tooltipLabel,
+           let existingEffect = existingPanel.contentView as? NSVisualEffectView {
+            panel = existingPanel
+            label = existingLabel
+            visualView = existingEffect
+            label.stringValue = tooltipText
+        } else {
+            let newPanel = NSPanel(
+                contentRect: .zero,
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            newPanel.isOpaque = false
+            newPanel.backgroundColor = .clear
+            newPanel.hasShadow = true
+            newPanel.ignoresMouseEvents = true
+            newPanel.level = .popUpMenu
+            newPanel.hidesOnDeactivate = true
+            newPanel.isReleasedWhenClosed = false
+
+            let effect = NSVisualEffectView(frame: .zero)
+            effect.material = .popover
+            effect.state = .active
+            effect.blendingMode = .behindWindow
+            effect.wantsLayer = true
+            effect.layer?.cornerRadius = 8
+            effect.layer?.masksToBounds = true
+            effect.layer?.borderWidth = 1
+            effect.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
+
+            let newLabel = NSTextField(wrappingLabelWithString: tooltipText)
+            newLabel.font = .systemFont(ofSize: 11.5)
+            newLabel.textColor = .labelColor
+            newLabel.maximumNumberOfLines = 0
+            newLabel.preferredMaxLayoutWidth = maxTextWidth
+            newLabel.isEditable = false
+            newLabel.isSelectable = false
+            newLabel.drawsBackground = false
+            newLabel.isBezeled = false
+
+            effect.addSubview(newLabel)
+            newPanel.contentView = effect
+
+            tooltipPanel = newPanel
+            tooltipLabel = newLabel
+            panel = newPanel
+            label = newLabel
+            visualView = effect
+        }
+
+        let textSize = label.sizeThatFits(NSSize(width: maxTextWidth, height: .greatestFiniteMagnitude))
+        let panelSize = NSSize(
+            width: ceil(textSize.width) + padX * 2,
+            height: ceil(textSize.height) + padY * 2
+        )
+        visualView.frame = NSRect(origin: .zero, size: panelSize)
+        label.frame = NSRect(x: padX, y: padY, width: ceil(textSize.width), height: ceil(textSize.height))
+
+        let rectInWindow = convert(bounds, to: nil)
+        let rectOnScreen = hostWindow.convertToScreen(rectInWindow)
+        let gap: CGFloat = 8
+        var originX = rectOnScreen.maxX + gap
+        var originY = rectOnScreen.midY - panelSize.height / 2
+
+        if let screenFrame = (hostWindow.screen ?? NSScreen.main)?.visibleFrame {
+            if originX + panelSize.width > screenFrame.maxX - 8 {
+                originX = rectOnScreen.midX - panelSize.width / 2
+                originY = rectOnScreen.maxY + gap
+            }
+            originX = max(screenFrame.minX + 8, min(originX, screenFrame.maxX - panelSize.width - 8))
+            originY = max(screenFrame.minY + 8, min(originY, screenFrame.maxY - panelSize.height - 8))
+        }
+
+        panel.setFrame(NSRect(origin: NSPoint(x: originX, y: originY), size: panelSize), display: true)
+        panel.orderFrontRegardless()
+    }
+
+    func hideTooltip() {
+        showWorkItem?.cancel()
+        showWorkItem = nil
+        tooltipPanel?.orderOut(nil)
     }
 }
 
 private struct SidebarWebcamPreviewView: NSViewRepresentable {
     let image: CGImage
-    let config: WebcamConfig
-    let borderHex: String
+    let mirrorHorizontally: Bool
 
     func makeNSView(context: Context) -> SidebarWebcamPreviewNSView {
         SidebarWebcamPreviewNSView()
@@ -848,8 +1359,7 @@ private struct SidebarWebcamPreviewView: NSViewRepresentable {
 
     func updateNSView(_ nsView: SidebarWebcamPreviewNSView, context: Context) {
         nsView.image = image
-        nsView.config = config
-        nsView.borderHex = borderHex
+        nsView.mirrorHorizontally = mirrorHorizontally
     }
 }
 
@@ -857,10 +1367,7 @@ private final class SidebarWebcamPreviewNSView: NSView {
     var image: CGImage? {
         didSet { needsDisplay = true }
     }
-    var config = WebcamConfig() {
-        didSet { needsDisplay = true }
-    }
-    var borderHex: String = "#FF6543" {
+    var mirrorHorizontally: Bool = true {
         didSet { needsDisplay = true }
     }
 
@@ -868,83 +1375,39 @@ private final class SidebarWebcamPreviewNSView: NSView {
         super.draw(dirtyRect)
         guard let ctx = NSGraphicsContext.current?.cgContext, let image else { return }
 
-        if config.shape == .cutout {
-            let bgPath = CGPath(roundedRect: bounds, cornerWidth: 10, cornerHeight: 10, transform: nil)
-            ctx.saveGState()
-            ctx.addPath(bgPath)
-            ctx.clip()
-
-            // Grade sutil (checkerboard) para evidenciar transparência no preview
-            let tile: CGFloat = 10
-            let darkColor = NSColor.labelColor.withAlphaComponent(0.065).cgColor
-            let lightColor = NSColor.labelColor.withAlphaComponent(0.02).cgColor
-            let cols = Int(ceil(bounds.width / tile))
-            let rows = Int(ceil(bounds.height / tile))
-            for row in 0..<rows {
-                for col in 0..<cols {
-                    let isDark = (row + col) % 2 == 0
-                    ctx.setFillColor(isDark ? darkColor : lightColor)
-                    ctx.fill(CGRect(x: CGFloat(col) * tile, y: CGFloat(row) * tile, width: tile, height: tile))
-                }
-            }
-
-            let drawSide = min(bounds.width - 8, bounds.height - 4)
-            guard drawSide > 20 else {
-                ctx.restoreGState()
-                return
-            }
-            let drawRect = CGRect(
-                x: bounds.midX - drawSide / 2,
-                y: 0,
-                width: drawSide,
-                height: drawSide
-            )
-            ctx.interpolationQuality = .high
-            ctx.setShadow(
-                offset: CGSize(width: 0, height: 2),
-                blur: 8,
-                color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.24)
-            )
-            if config.mirrorHorizontally {
-                ctx.translateBy(x: drawRect.midX, y: drawRect.midY)
-                ctx.scaleBy(x: -1, y: 1)
-                ctx.translateBy(x: -drawRect.midX, y: -drawRect.midY)
-            }
-            ctx.draw(image, in: drawRect)
-            ctx.restoreGState()
-            return
-        }
-
-        let size = min(bounds.width, bounds.height) - 16
-        guard size > 20 else { return }
-        let circleRect = CGRect(
-            x: bounds.midX - size / 2,
-            y: bounds.midY - size / 2,
-            width: size,
-            height: size
-        )
-        let cornerRadius: CGFloat = config.shape == .circle ? (size / 2.0) : (size * 0.22)
-        let clipPath = CGPath(roundedRect: circleRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+        let targetRect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        guard targetRect.width > 16, targetRect.height > 16 else { return }
+        let clipPath = CGPath(roundedRect: targetRect, cornerWidth: 12, cornerHeight: 12, transform: nil)
 
         ctx.saveGState()
         ctx.addPath(clipPath)
         ctx.clip()
         ctx.interpolationQuality = .high
-        if config.mirrorHorizontally {
-            ctx.translateBy(x: circleRect.midX, y: circleRect.midY)
+
+        if mirrorHorizontally {
+            ctx.translateBy(x: targetRect.midX, y: targetRect.midY)
             ctx.scaleBy(x: -1, y: 1)
-            ctx.translateBy(x: -circleRect.midX, y: -circleRect.midY)
+            ctx.translateBy(x: -targetRect.midX, y: -targetRect.midY)
         }
-        ctx.draw(image, in: circleRect)
+
+        let imgW = CGFloat(max(1, image.width))
+        let imgH = CGFloat(max(1, image.height))
+        let fillScale = max(targetRect.width / imgW, targetRect.height / imgH)
+        let drawW = imgW * fillScale
+        let drawH = imgH * fillScale
+        let drawRect = CGRect(
+            x: targetRect.midX - drawW / 2,
+            y: targetRect.midY - drawH / 2,
+            width: drawW,
+            height: drawH
+        )
+        ctx.draw(image, in: drawRect)
         ctx.restoreGState()
 
         ctx.saveGState()
         ctx.addPath(clipPath)
-        let borderColor = config.showColoredBorder
-            ? PointerColorUtils.cgColor(from: borderHex, alpha: 0.96)
-            : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.85)
-        ctx.setStrokeColor(borderColor)
-        ctx.setLineWidth(2.5)
+        ctx.setStrokeColor(NSColor.separatorColor.withAlphaComponent(0.5).cgColor)
+        ctx.setLineWidth(1)
         ctx.strokePath()
         ctx.restoreGState()
     }
@@ -972,24 +1435,33 @@ private struct ScaleSegmentedControl: View {
                         .frame(height: 28)
                         .background {
                             if isSelected {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                Capsule(style: .continuous)
                                     .fill(Color.uishotBrand)
-                                    .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                                    .overlay(
+                                        Capsule(style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
+                                    )
+                                    .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
                                     .matchedGeometryEffect(id: "scaleActive", in: activeNamespace)
                             }
                         }
-                        .contentShape(Rectangle())
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                 .help(scaleTooltip(for: value))
             }
         }
-        .padding(2.5)
+        .padding(3)
         .frame(maxWidth: .infinity)
+        .frame(height: 34)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(0.08))
+            Capsule(style: .continuous)
+                .fill(Color.primary.opacity(0.07))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
         )
     }
 
@@ -1015,14 +1487,14 @@ private struct SidebarCheckRow: View {
         Button(action: action) {
             HStack(spacing: 9) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .fill(isChecked ? Color.uishotBrand : Color.clear)
-                        .frame(width: 14, height: 14)
+                        .frame(width: 15, height: 15)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .strokeBorder(
-                                    isChecked ? Color.clear : Color.secondary.opacity(0.45),
-                                    lineWidth: 1
+                                    isChecked ? Color.white.opacity(0.22) : Color.secondary.opacity(0.45),
+                                    lineWidth: 0.75
                                 )
                         )
 
@@ -1055,10 +1527,10 @@ private struct SidebarCheckRow: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(isHovered ? Color.primary.opacity(0.07) : Color.clear)
             )
-            .contentShape(Rectangle())
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in

@@ -6,6 +6,7 @@ import CoreText
 import CoreVideo
 import Foundation
 import Speech
+import UishotFFI
 
 struct AudioInputDevice: Identifiable, Hashable, Sendable {
     let id: String
@@ -312,7 +313,7 @@ final class FlowAudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDel
     }
 }
 
-struct TranscriptSegment: Identifiable, Equatable, Sendable {
+struct TranscriptSegment: Identifiable, Equatable, Codable, Sendable {
     let id: UUID
     var startTime: TimeInterval
     var endTime: TimeInterval
@@ -549,8 +550,13 @@ enum SubtitleOverlayRenderer {
         return nil
     }
 
-    /// Desenha legenda centralizada na parte inferior em coordenadas y-up (NSView, GIF e MP4).
-    nonisolated static func draw(in ctx: CGContext, rect: CGRect, text: String) {
+    /// Desenha legenda posicionada (inferior, centro ou superior) em coordenadas y-up (NSView, GIF e MP4).
+    nonisolated static func draw(
+        in ctx: CGContext,
+        rect: CGRect,
+        text: String,
+        position: SegmentCaptionPosition = .bottom
+    ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, rect.width > 120, rect.height > 80 else { return }
 
@@ -581,10 +587,19 @@ enum SubtitleOverlayRenderer {
         let padY = fontSize * 0.45
         let pillW = min(rect.width - 28, ceil(suggested.width) + padX * 2)
         let pillH = ceil(suggested.height) + padY * 2
-        let bottomMargin = max(14.0, rect.height * 0.055)
+        let edgeMargin = max(14.0, rect.height * 0.055)
+        let pillY: CGFloat
+        switch position {
+        case .bottom:
+            pillY = rect.minY + edgeMargin
+        case .center:
+            pillY = rect.midY - pillH / 2
+        case .top:
+            pillY = rect.maxY - edgeMargin - pillH
+        }
         let pillRect = CGRect(
             x: rect.midX - pillW / 2,
-            y: rect.minY + bottomMargin,
+            y: pillY,
             width: pillW,
             height: pillH
         )
@@ -602,7 +617,7 @@ enum SubtitleOverlayRenderer {
             color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.32)
         )
         ctx.addPath(pillPath)
-        ctx.setFillColor(CGColor(srgbRed: 0.06, green: 0.07, blue: 0.09, alpha: 0.78))
+        ctx.setFillColor(CGColor(srgbRed: 0.06, green: 0.07, blue: 0.09, alpha: 0.80))
         ctx.fillPath()
         ctx.restoreGState()
 
@@ -613,6 +628,122 @@ enum SubtitleOverlayRenderer {
         ctx.textMatrix = .identity
         CTFrameDraw(frame, ctx)
         ctx.restoreGState()
+    }
+
+    nonisolated static func drawCaptions(
+        in ctx: CGContext,
+        rect: CGRect,
+        segment: TimelineSegment?,
+        subtitles: [TranscriptSegment],
+        includeSubtitles: Bool,
+        timestamp: TimeInterval
+    ) {
+        let manualText = segment?.captionText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let manualPos = segment?.captionPosition ?? .bottom
+        let hasBottomManual = !manualText.isEmpty && manualPos == .bottom
+
+        if !manualText.isEmpty {
+            draw(in: ctx, rect: rect, text: manualText, position: manualPos)
+        }
+        if includeSubtitles && !hasBottomManual, let caption = activeText(in: subtitles, at: timestamp) {
+            draw(in: ctx, rect: rect, text: caption, position: .bottom)
+        }
+    }
+}
+
+enum FlowAudioWaveform {
+    nonisolated static func extractPeaks(from url: URL, barCount: Int = 140) async -> [Float] {
+        guard barCount > 0, FileManager.default.fileExists(atPath: url.path) else { return [] }
+        let asset = AVURLAsset(url: url)
+        guard let tracks = try? await asset.loadTracks(withMediaType: .audio),
+              let track = tracks.first else {
+            return []
+        }
+
+        let durationSeconds: Double
+        if let dur = try? await asset.load(.duration) {
+            durationSeconds = max(0.0, CMTimeGetSeconds(dur))
+        } else {
+            durationSeconds = 0.0
+        }
+
+        guard let reader = try? AVAssetReader(asset: asset) else { return [] }
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+            AVNumberOfChannelsKey: 1,
+        ]
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { return [] }
+        reader.add(output)
+        guard reader.startReading() else { return [] }
+
+        var allBuckets = [Float]()
+        allBuckets.reserveCapacity(barCount * 8)
+
+        while reader.status == .reading {
+            guard let sampleBuffer = output.copyNextSampleBuffer() else { break }
+            guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
+            var totalLength = 0
+            var dataPointer: UnsafeMutablePointer<Int8>?
+            let status = CMBlockBufferGetDataPointer(
+                blockBuffer,
+                atOffset: 0,
+                lengthAtOffsetOut: nil,
+                totalLengthOut: &totalLength,
+                dataPointerOut: &dataPointer
+            )
+            guard status == kCMBlockBufferNoErr, let dataPointer, totalLength >= 2 else { continue }
+            let count = totalLength / MemoryLayout<Int16>.size
+            let samples = dataPointer.withMemoryRebound(to: Int16.self, capacity: count) { $0 }
+
+            let chunkSize = max(1, count / max(1, durationSeconds > 0 ? Int(max(4, min(64, 160 / durationSeconds))) : 8))
+            var idx = 0
+            while idx < count {
+                let end = min(count, idx + chunkSize)
+                var sumSquares: Double = 0
+                var maxAbs: Float = 0
+                let len = end - idx
+                for i in idx..<end {
+                    let s = Float(samples[i]) / 32768.0
+                    let a = abs(s)
+                    if a > maxAbs { maxAbs = a }
+                    sumSquares += Double(s * s)
+                }
+                let rms = Float(sqrt(sumSquares / Double(max(1, len))))
+                allBuckets.append(max(rms, maxAbs * 0.55))
+                idx = end
+            }
+        }
+
+        if reader.status == .failed || allBuckets.isEmpty {
+            return []
+        }
+
+        var peaks = [Float](repeating: 0, count: barCount)
+        let bucketCount = allBuckets.count
+        for i in 0..<barCount {
+            let start = (i * bucketCount) / barCount
+            let end = max(start + 1, ((i + 1) * bucketCount) / barCount)
+            var peak: Float = 0
+            for j in start..<min(bucketCount, end) {
+                if allBuckets[j] > peak { peak = allBuckets[j] }
+            }
+            peaks[i] = peak
+        }
+
+        let maxPeak = peaks.max() ?? 1.0
+        guard maxPeak > 0.0001 else {
+            return Array(repeating: 0.08, count: barCount)
+        }
+        return peaks.map { val in
+            let normalized = val / maxPeak
+            return max(0.08, min(1.0, normalized))
+        }
     }
 }
 
@@ -627,6 +758,12 @@ enum FlowVideoExporter {
         maxWidth: Int,
         fps: Int,
         bitrate: Int? = nil,
+        codec: FlowVideoCodec = .h264,
+        optimizeForWeb: Bool = true,
+        trimRange: ClosedRange<TimeInterval>? = nil,
+        keptSegments: [ClosedRange<TimeInterval>]? = nil,
+        timelineSegments: [TimelineSegment] = [],
+        playbackSpeed: Double = 1.0,
         destinationURL: URL,
         onProgress: @escaping @Sendable (Double) -> Void
     ) async throws -> URL {
@@ -643,8 +780,13 @@ enum FlowVideoExporter {
         let rawH = max(240, Int((CGFloat(targetW) * aspect).rounded()))
         let targetH = rawH - (rawH % 2)
 
-        let totalDuration = max(0.3, session.duration)
-        let frameCount = max(2, Int((totalDuration * Double(fps)).rounded(.up)))
+        let segments = FlowTimelineMapper.normalizedSegments(
+            keptSegments: keptSegments,
+            trimRange: trimRange,
+            fullDuration: session.duration
+        )
+        let clipDuration = FlowTimelineMapper.totalOutputDuration(segments: segments, speed: playbackSpeed)
+        let frameCount = max(2, Int((clipDuration * Double(fps)).rounded(.up)))
         let frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
 
         let tempVideoURL = FileManager.default.temporaryDirectory
@@ -652,15 +794,30 @@ enum FlowVideoExporter {
         try? FileManager.default.removeItem(at: tempVideoURL)
 
         let writer = try AVAssetWriter(outputURL: tempVideoURL, fileType: .mp4)
-        let videoSettings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: targetW,
-            AVVideoHeightKey: targetH,
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: bitrate ?? max(1_800_000, targetW * targetH * 4),
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-            ],
-        ]
+        writer.shouldOptimizeForNetworkUse = optimizeForWeb
+        let baseBitrate = bitrate ?? max(1_800_000, targetW * targetH * 4)
+        let effectiveBitrate = Int((Double(baseBitrate) * codec.bitrateFactor).rounded())
+        let videoSettings: [String: Any]
+        if codec == .hevc {
+            videoSettings = [
+                AVVideoCodecKey: AVVideoCodecType.hevc,
+                AVVideoWidthKey: targetW,
+                AVVideoHeightKey: targetH,
+                AVVideoCompressionPropertiesKey: [
+                    AVVideoAverageBitRateKey: effectiveBitrate,
+                ],
+            ]
+        } else {
+            videoSettings = [
+                AVVideoCodecKey: AVVideoCodecType.h264,
+                AVVideoWidthKey: targetW,
+                AVVideoHeightKey: targetH,
+                AVVideoCompressionPropertiesKey: [
+                    AVVideoAverageBitRateKey: effectiveBitrate,
+                    AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+                ],
+            ]
+        }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         input.expectsMediaDataInRealTime = false
 
@@ -694,7 +851,8 @@ enum FlowVideoExporter {
                 try await Task.sleep(for: .milliseconds(5))
             }
 
-            let t = min(totalDuration, Double(idx) / Double(fps))
+            let outT = Double(idx) / Double(fps)
+            let t = FlowTimelineMapper.sourceTime(forOutputTime: outT, segments: segments, speed: playbackSpeed)
             if let pageFrame = session.pageFrame(at: t), pageFrame.timestamp != cachedFrameTimestamp {
                 if let decoded = FlowExporter.decodeCGImage(from: pageFrame.jpegData) {
                     cachedPageImage = decoded
@@ -731,7 +889,16 @@ enum FlowVideoExporter {
                     bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
                 ) {
                     ctx.interpolationQuality = .high
-                    ctx.draw(cachedPageImage, in: drawRect)
+                    let activeSeg = FlowTimelineMapper.segment(at: t, in: timelineSegments)
+                    let renderRect = SegmentFrameRenderer.drawBaseAndPointer(
+                        in: ctx,
+                        outputRect: drawRect,
+                        baseImage: cachedPageImage,
+                        session: session,
+                        timestamp: t,
+                        pointerConfig: pointerConfig,
+                        segment: activeSeg
+                    )
 
                     if webcamConfig.isVisible, let camFrame = session.cameraFrame(at: t) {
                         if camFrame.timestamp != cachedCamTimestamp {
@@ -749,7 +916,7 @@ enum FlowVideoExporter {
                         if let camImg = cachedCamImage {
                             WebcamOverlayRenderer.draw(
                                 in: ctx,
-                                rect: drawRect,
+                                rect: renderRect,
                                 image: camImg,
                                 config: webcamConfig,
                                 borderHex: pointerConfig.hexColor
@@ -757,21 +924,14 @@ enum FlowVideoExporter {
                         }
                     }
 
-                    let cursor = session.interpolatedCursor(at: t)
-                    let ripples = session.activeClickRipples(at: t)
-                    PointerOverlayRenderer.draw(
+                    SubtitleOverlayRenderer.drawCaptions(
                         in: ctx,
-                        rect: drawRect,
-                        cssSize: session.cssSize,
-                        cssPoint: cursor.isVisible ? cursor.point : nil,
-                        isPressed: cursor.isPressed,
-                        clickRipples: ripples,
-                        config: pointerConfig
+                        rect: renderRect,
+                        segment: activeSeg,
+                        subtitles: subtitles,
+                        includeSubtitles: includeSubtitles,
+                        timestamp: t
                     )
-
-                    if includeSubtitles, let caption = SubtitleOverlayRenderer.activeText(in: subtitles, at: t) {
-                        SubtitleOverlayRenderer.draw(in: ctx, rect: drawRect, text: caption)
-                    }
                 }
             }
             CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
@@ -798,7 +958,15 @@ enum FlowVideoExporter {
 
         try? FileManager.default.removeItem(at: destinationURL)
         if includeAudio, let audioURL = session.audioURL, FileManager.default.fileExists(atPath: audioURL.path) {
-            try await muxVideoAndAudio(videoURL: tempVideoURL, audioURL: audioURL, destinationURL: destinationURL)
+            try await muxVideoAndAudio(
+                videoURL: tempVideoURL,
+                audioURL: audioURL,
+                segments: segments,
+                playbackSpeed: playbackSpeed,
+                codec: codec,
+                optimizeForWeb: optimizeForWeb,
+                destinationURL: destinationURL
+            )
             try? FileManager.default.removeItem(at: tempVideoURL)
         } else {
             try FileManager.default.moveItem(at: tempVideoURL, to: destinationURL)
@@ -811,6 +979,10 @@ enum FlowVideoExporter {
     nonisolated private static func muxVideoAndAudio(
         videoURL: URL,
         audioURL: URL,
+        segments: [ClosedRange<TimeInterval>],
+        playbackSpeed: Double,
+        codec: FlowVideoCodec,
+        optimizeForWeb: Bool,
         destinationURL: URL
     ) async throws {
         let videoAsset = AVURLAsset(url: videoURL)
@@ -829,13 +1001,53 @@ enum FlowVideoExporter {
         if let srcAudio = audioTracks.first,
            let dstAudio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
             let audioDuration = try await audioAsset.load(.duration)
-            let clamped = CMTimeMinimum(videoDuration, audioDuration)
-            try dstAudio.insertTimeRange(CMTimeRange(start: .zero, duration: clamped), of: srcAudio, at: .zero)
+            let clampedSpeed = max(0.25, min(4.0, playbackSpeed))
+            let needsScaling = abs(clampedSpeed - 1.0) > 0.01
+            var insertCursor = CMTime.zero
+
+            for seg in segments {
+                let remainingVideo = CMTimeSubtract(videoDuration, insertCursor)
+                guard CMTimeCompare(remainingVideo, .zero) > 0 else { break }
+
+                let segStart = CMTime(seconds: max(0, seg.lowerBound), preferredTimescale: 600)
+                let segEnd = CMTime(seconds: max(seg.lowerBound, seg.upperBound), preferredTimescale: 600)
+                let available = CMTimeSubtract(audioDuration, segStart)
+                guard CMTimeCompare(available, .zero) > 0 else { continue }
+
+                let desiredDur = CMTimeSubtract(segEnd, segStart)
+                let clampedSrcDur = CMTimeMinimum(desiredDur, available)
+                guard CMTimeCompare(clampedSrcDur, .zero) > 0 else { continue }
+
+                try dstAudio.insertTimeRange(
+                    CMTimeRange(start: segStart, duration: clampedSrcDur),
+                    of: srcAudio,
+                    at: insertCursor
+                )
+
+                if needsScaling {
+                    let scaledSeconds = clampedSrcDur.seconds / clampedSpeed
+                    let scaledDur = CMTime(seconds: max(0.01, scaledSeconds), preferredTimescale: 600)
+                    dstAudio.scaleTimeRange(
+                        CMTimeRange(start: insertCursor, duration: clampedSrcDur),
+                        toDuration: scaledDur
+                    )
+                    insertCursor = CMTimeAdd(insertCursor, scaledDur)
+                } else {
+                    insertCursor = CMTimeAdd(insertCursor, clampedSrcDur)
+                }
+            }
+
+            if CMTimeCompare(insertCursor, videoDuration) > 0 {
+                let excess = CMTimeSubtract(insertCursor, videoDuration)
+                dstAudio.removeTimeRange(CMTimeRange(start: videoDuration, duration: excess))
+            }
         }
 
-        guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
+        let exportPresetName = codec == .hevc ? AVAssetExportPresetHEVCHighestQuality : AVAssetExportPresetHighestQuality
+        guard let exporter = AVAssetExportSession(asset: composition, presetName: exportPresetName) else {
             throw FlowExportError.finalizeFailed
         }
+        exporter.shouldOptimizeForNetworkUse = optimizeForWeb
         exporter.outputURL = destinationURL
         exporter.outputFileType = .mp4
 
@@ -847,5 +1059,321 @@ enum FlowVideoExporter {
         guard exporter.status == .completed else {
             throw exporter.error ?? FlowExportError.finalizeFailed
         }
+    }
+
+    nonisolated static func exportWebcamMP4(
+        session: RecordedFlowSession,
+        mirrorHorizontally: Bool,
+        fps: Int,
+        destinationURL: URL,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> URL {
+        guard !session.cameraFrames.isEmpty,
+              let firstImage = FlowExporter.decodeCGImage(from: session.cameraFrames[0].jpegData) else {
+            throw FlowExportError.emptySession
+        }
+
+        let targetW = max(64, firstImage.width - (firstImage.width % 2))
+        let targetH = max(64, firstImage.height - (firstImage.height % 2))
+        let totalDuration = max(0.3, session.duration)
+        let frameCount = max(2, Int((totalDuration * Double(fps)).rounded(.up)))
+        let frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
+
+        try? FileManager.default.removeItem(at: destinationURL)
+        let writer = try AVAssetWriter(outputURL: destinationURL, fileType: .mp4)
+        let videoSettings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: targetW,
+            AVVideoHeightKey: targetH,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: 1_500_000,
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+            ],
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+        input.expectsMediaDataInRealTime = false
+
+        let pixelAttrs: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
+            kCVPixelBufferWidthKey as String: targetW,
+            kCVPixelBufferHeightKey as String: targetH,
+        ]
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: pixelAttrs
+        )
+        guard writer.canAdd(input) else {
+            throw FlowExportError.destinationFailed
+        }
+        writer.add(input)
+        guard writer.startWriting() else {
+            throw FlowExportError.finalizeFailed
+        }
+        writer.startSession(atSourceTime: .zero)
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let drawRect = CGRect(x: 0, y: 0, width: targetW, height: targetH)
+        var cachedTimestamp: TimeInterval = -1
+        var cachedImage: CGImage?
+
+        for idx in 0..<frameCount {
+            while !input.isReadyForMoreMediaData {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+
+            let t = min(totalDuration, Double(idx) / Double(fps))
+            let currentCamImage: CGImage?
+            if let camFrame = session.cameraFrame(at: t) {
+                if camFrame.timestamp != cachedTimestamp {
+                    cachedImage = FlowExporter.decodeCGImage(from: camFrame.jpegData)
+                    cachedTimestamp = camFrame.timestamp
+                }
+                currentCamImage = cachedImage
+            } else {
+                currentCamImage = nil
+            }
+
+            var pixelBufferOpt: CVPixelBuffer?
+            if let pool = adaptor.pixelBufferPool {
+                CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixelBufferOpt)
+            } else {
+                CVPixelBufferCreate(
+                    nil,
+                    targetW,
+                    targetH,
+                    kCVPixelFormatType_32ARGB,
+                    pixelAttrs as CFDictionary,
+                    &pixelBufferOpt
+                )
+            }
+            guard let pixelBuffer = pixelBufferOpt else { continue }
+
+            CVPixelBufferLockBaseAddress(pixelBuffer, [])
+            if let baseAddr = CVPixelBufferGetBaseAddress(pixelBuffer) {
+                let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+                if let ctx = CGContext(
+                    data: baseAddr,
+                    width: targetW,
+                    height: targetH,
+                    bitsPerComponent: 8,
+                    bytesPerRow: bytesPerRow,
+                    space: colorSpace,
+                    bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+                ) {
+                    ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+                    ctx.fill(drawRect)
+                    if let img = currentCamImage {
+                        ctx.saveGState()
+                        ctx.interpolationQuality = .high
+                        if mirrorHorizontally {
+                            ctx.translateBy(x: drawRect.midX, y: drawRect.midY)
+                            ctx.scaleBy(x: -1, y: 1)
+                            ctx.translateBy(x: -drawRect.midX, y: -drawRect.midY)
+                        }
+                        let imgW = CGFloat(max(1, img.width))
+                        let imgH = CGFloat(max(1, img.height))
+                        let fillScale = max(drawRect.width / imgW, drawRect.height / imgH)
+                        let drawW = imgW * fillScale
+                        let drawH = imgH * fillScale
+                        let imgRect = CGRect(
+                            x: drawRect.midX - drawW / 2,
+                            y: drawRect.midY - drawH / 2,
+                            width: drawW,
+                            height: drawH
+                        )
+                        ctx.draw(img, in: imgRect)
+                        ctx.restoreGState()
+                    }
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
+
+            let pts = CMTimeMultiply(frameDuration, multiplier: Int32(idx))
+            adaptor.append(pixelBuffer, withPresentationTime: pts)
+
+            if idx % 5 == 0 || idx == frameCount - 1 {
+                onProgress(Double(idx + 1) / Double(frameCount))
+            }
+        }
+
+        input.markAsFinished()
+        await withCheckedContinuation { cont in
+            writer.finishWriting {
+                cont.resume()
+            }
+        }
+        guard writer.status == .completed else {
+            try? FileManager.default.removeItem(at: destinationURL)
+            throw FlowExportError.finalizeFailed
+        }
+
+        onProgress(1.0)
+        return destinationURL
+    }
+}
+
+private struct FlowBundleManifest: Codable, Sendable {
+    struct StepItem: Codable, Sendable {
+        let index: Int
+        let title: String
+        let timestampSeconds: Double
+        let kind: String
+        let url: String
+        let selector: String?
+        let file: String
+    }
+
+    let url: String
+    let durationSeconds: Double
+    let exportPreset: String
+    let fps: Int
+    let files: [String]
+    let steps: [StepItem]
+}
+
+enum FlowProjectBundleExporter {
+    nonisolated static func exportZip(
+        engine: UishotEngine,
+        session: RecordedFlowSession,
+        steps: [RecordedFlowStep],
+        includePointerInPrints: Bool,
+        pointerConfig: PointerConfig,
+        webcamConfig: WebcamConfig,
+        transcriptSegments: [TranscriptSegment],
+        exportPreset: FlowExportPreset,
+        destinationURL: URL,
+        onProgress: @escaping @Sendable (Double, String) -> Void
+    ) async throws -> URL {
+        let fm = FileManager.default
+        let stagingDir = fm.temporaryDirectory
+            .appendingPathComponent("uishot-bundle-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: stagingDir) }
+
+        var entries: [FfiZipEntry] = []
+        let hasCamera = !session.cameraFrames.isEmpty
+        let hasScreen = !session.pageFrames.isEmpty
+
+        // 1. Vídeo limpo da tela (sem webcam e sem legendas queimadas)
+        if hasScreen {
+            let screenEnd = hasCamera ? 0.65 : 0.80
+            let screenURL = stagingDir.appendingPathComponent("tela.mp4")
+            onProgress(0.02, "Vídeo da tela")
+            _ = try await FlowVideoExporter.exportMP4(
+                session: session,
+                pointerConfig: pointerConfig,
+                webcamConfig: WebcamConfig(isVisible: false),
+                subtitles: [],
+                includeSubtitles: false,
+                includeAudio: false,
+                maxWidth: exportPreset.mp4MaxWidth,
+                fps: exportPreset.mp4Fps,
+                bitrate: exportPreset.mp4Bitrate,
+                destinationURL: screenURL
+            ) { frac in
+                onProgress(frac * screenEnd, "Vídeo da tela")
+            }
+            entries.append(FfiZipEntry(filename: "video/tela.mp4", filePath: screenURL.path))
+        }
+
+        // 2. Faixa separada da webcam (sincronizada desde 00:00)
+        if hasCamera {
+            let camURL = stagingDir.appendingPathComponent("webcam.mp4")
+            onProgress(0.66, "Vídeo da webcam")
+            _ = try await FlowVideoExporter.exportWebcamMP4(
+                session: session,
+                mirrorHorizontally: webcamConfig.mirrorHorizontally,
+                fps: exportPreset.mp4Fps,
+                destinationURL: camURL
+            ) { frac in
+                onProgress(0.65 + frac * 0.17, "Vídeo da webcam")
+            }
+            entries.append(FfiZipEntry(filename: "video/webcam.mp4", filePath: camURL.path))
+        }
+
+        // 3. Capturas de tela (PNG em resolução original)
+        let includedSteps = steps.filter(\.isIncluded)
+        var manifestSteps: [FlowBundleManifest.StepItem] = []
+        if !includedSteps.isEmpty {
+            onProgress(0.82, "Capturas de tela")
+            for (idx, step) in includedSteps.enumerated() {
+                let slug = FlowExporter.slugify(step.title)
+                let filename = String(format: "%02d-%@.png", idx + 1, slug)
+                let entryPath = "telas/\(filename)"
+                let outURL = stagingDir.appendingPathComponent(filename)
+                if (try? FlowExporter.writeStepPNG(
+                    step: step,
+                    includePointer: includePointerInPrints,
+                    pointerConfig: pointerConfig,
+                    outputURL: outURL,
+                    thumbURL: nil
+                )) != nil {
+                    entries.append(FfiZipEntry(filename: entryPath, filePath: outURL.path))
+                    manifestSteps.append(
+                        FlowBundleManifest.StepItem(
+                            index: idx + 1,
+                            title: step.title,
+                            timestampSeconds: (step.timestamp * 100.0).rounded() / 100.0,
+                            kind: step.kind.rawValue,
+                            url: step.url,
+                            selector: step.selector,
+                            file: entryPath
+                        )
+                    )
+                }
+                let stepFrac = Double(idx + 1) / Double(includedSteps.count)
+                onProgress(0.82 + stepFrac * 0.08, "Capturas de tela")
+            }
+        }
+
+        // 4. Áudio narrado original (.m4a)
+        if let audioURL = session.audioURL, fm.fileExists(atPath: audioURL.path) {
+            entries.append(FfiZipEntry(filename: "audio/narracao.m4a", filePath: audioURL.path))
+        }
+
+        // 5. Transcrição e roteiros (.srt, .txt, .md)
+        if !transcriptSegments.isEmpty {
+            let srtURL = stagingDir.appendingPathComponent("legenda.srt")
+            let txtURL = stagingDir.appendingPathComponent("transcricao.txt")
+            let mdURL = stagingDir.appendingPathComponent("roteiro-ia.md")
+
+            let srtContent = TranscriptExporter.formatSRT(transcriptSegments)
+            let txtContent = TranscriptExporter.formatPlainScript(transcriptSegments)
+            var updatedSession = session
+            updatedSession.steps = steps
+            let mdContent = TranscriptExporter.formatAIAgentScript(session: updatedSession, segments: transcriptSegments)
+
+            try srtContent.write(to: srtURL, atomically: true, encoding: .utf8)
+            try txtContent.write(to: txtURL, atomically: true, encoding: .utf8)
+            try mdContent.write(to: mdURL, atomically: true, encoding: .utf8)
+
+            entries.append(FfiZipEntry(filename: "transcricao/legenda.srt", filePath: srtURL.path))
+            entries.append(FfiZipEntry(filename: "transcricao/transcricao.txt", filePath: txtURL.path))
+            entries.append(FfiZipEntry(filename: "transcricao/roteiro-ia.md", filePath: mdURL.path))
+        }
+
+        // 6. Manifesto do projeto (projeto.json)
+        let manifestURL = stagingDir.appendingPathComponent("projeto.json")
+        let allFiles = entries.map(\.filename) + ["projeto.json"]
+        let manifest = FlowBundleManifest(
+            url: session.baseUrl,
+            durationSeconds: (session.duration * 100.0).rounded() / 100.0,
+            exportPreset: exportPreset.rawValue,
+            fps: exportPreset.mp4Fps,
+            files: allFiles,
+            steps: manifestSteps
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let manifestData = try encoder.encode(manifest)
+        try manifestData.write(to: manifestURL)
+        entries.append(FfiZipEntry(filename: "projeto.json", filePath: manifestURL.path))
+
+        // 7. Compactar pacote .ZIP
+        onProgress(0.95, "Compactando .ZIP")
+        try? fm.removeItem(at: destinationURL)
+        _ = try engine.exportZip(entries: entries, destPath: destinationURL.path)
+        onProgress(1.0, "Concluído")
+        return destinationURL
     }
 }

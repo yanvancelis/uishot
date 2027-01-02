@@ -78,6 +78,23 @@ struct AdvancedOptionsSheet: View {
                         }
                     }
 
+                    LabeledContent("Pasta de projetos (auto-save)") {
+                        HStack(spacing: 8) {
+                            Text(vm.projectsLibraryDisplayPath)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Button("Abrir") {
+                                vm.openProjectsLibraryInFinder()
+                            }
+                            .controlSize(.small)
+                            Button("Alterar…") {
+                                vm.chooseProjectsLibraryDirectory(confirmOnboarding: false)
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+
                     LabeledContent("Navegador") {
                         VStack(alignment: .trailing, spacing: 6) {
                             HStack(spacing: 6) {

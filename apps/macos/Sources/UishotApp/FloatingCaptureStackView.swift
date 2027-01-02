@@ -14,9 +14,8 @@ struct FloatingCaptureStackView: View {
 
     var body: some View {
         Button {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                vm.showCapturesOverlay = true
-            }
+            vm.showFloatingCaptureStack = false
+            vm.openActiveSessionInLibrary()
         } label: {
             ZStack {
                 // Card de trás

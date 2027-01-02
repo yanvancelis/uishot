@@ -19,7 +19,9 @@ struct LivePreviewView: View {
             ZStack {
                 Color(nsColor: .underPageBackgroundColor)
 
-                if let image = vm.previewImage {
+                if vm.captureChannel == .desktop {
+                    DesktopPreviewStageView(vm: vm)
+                } else if let image = vm.previewImage {
                     let isWindowMode = vm.previewPresetId == "window"
                     LiveCanvasView(
                         image: image,
@@ -214,6 +216,129 @@ struct LivePreviewView: View {
     }
 }
 
+private struct DesktopPreviewStageView: View {
+    @Bindable var vm: StudioViewModel
+
+    var body: some View {
+        ZStack {
+            if let image = vm.desktopPreviewImage {
+                GeometryReader { geo in
+                    Image(decorative: image, scale: 1.0)
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                        )
+                        .shadow(color: .black.opacity(0.24), radius: 18, y: 6)
+                        .frame(maxWidth: max(200, geo.size.width - 44), maxHeight: max(160, geo.size.height - 36))
+                        .frame(width: geo.size.width, height: geo.size.height)
+                }
+            } else if let target = vm.desktopTarget {
+                VStack(spacing: 16) {
+                    if let thumb = target.thumbnail {
+                        Image(nsImage: thumb)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 420, maxHeight: 240)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                            )
+                            .shadow(color: .black.opacity(0.22), radius: 16, y: 6)
+                    } else {
+                        Image(systemName: target.sfSymbolName)
+                            .font(.system(size: 40, weight: .light))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    VStack(spacing: 4) {
+                        Text(target.displayName)
+                            .font(.system(size: 16, weight: .semibold))
+                        Text(target.subtitle)
+                            .font(.system(size: 12.5).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+
+                    HStack(spacing: 10) {
+                        if target.isDisplay {
+                            Button {
+                                vm.enterDesktopFloatingHUD(hideMainWindow: true)
+                            } label: {
+                                Text("Abrir HUD flutuante")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 16)
+                                    .frame(height: 34)
+                                    .background(Capsule(style: .continuous).fill(Color.uishotBrand))
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Button {
+                                vm.startDesktopWindowPreview()
+                            } label: {
+                                Text("Iniciar preview")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 16)
+                                    .frame(height: 34)
+                                    .background(Capsule(style: .continuous).fill(Color.uishotBrand))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Button {
+                            vm.openDesktopPicker()
+                        } label: {
+                            Text("Trocar tela ou janela")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .padding(.horizontal, 14)
+                                .frame(height: 34)
+                                .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.08)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(32)
+            } else {
+                VStack(spacing: 12) {
+                    Image(systemName: "macwindow.on.rectangle")
+                        .font(.system(size: 40, weight: .light))
+                        .foregroundStyle(.secondary.opacity(0.75))
+
+                    Text("Capture qualquer janela ou tela em alta qualidade")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.primary)
+
+                    Text("Escolha um monitor inteiro ou uma janela específica para tirar prints ou gravar fluxos com microfone e webcam.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 420)
+
+                    Button {
+                        vm.openDesktopPicker()
+                    } label: {
+                        Text("Escolher janela ou tela")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18)
+                            .frame(height: 36)
+                            .background(Capsule(style: .continuous).fill(Color.uishotBrand))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 6)
+                }
+                .multilineTextAlignment(.center)
+                .padding(32)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 private struct LocalhostServicesSection: View {
     let services: [FfiLocalhostService]
     let isScanning: Bool
@@ -296,7 +421,7 @@ private struct LocalhostServerRow: View {
                         .lineLimit(1)
 
                     Text(service.displayAddress)
-                        .font(.system(size: 11.5, design: .monospaced))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -509,7 +634,7 @@ private struct FlowRecordingHUD: View {
                         TextField("#FF6543", text: $hexDraft)
                             .textFieldStyle(.roundedBorder)
                             .controlSize(.small)
-                            .font(.system(size: 11.5, design: .monospaced))
+                            .font(.system(size: 11.5))
                             .onChange(of: hexDraft) { _, val in
                                 if let norm = PointerColorUtils.normalizeHex(val) {
                                     vm.pointerConfig.hexColor = norm
@@ -759,11 +884,15 @@ private final class LiveCanvasNSView: NSView {
         }
 
         if isRecordingFlow, let webcamImage, webcamConfig.isVisible {
+            var liveConfig = webcamConfig
+            if liveConfig.shape == .cutout && !WebcamPersonSegmenter.hasAlphaChannel(webcamImage) {
+                liveConfig.shape = .circle
+            }
             WebcamOverlayRenderer.draw(
                 in: ctx,
                 rect: rect,
                 image: webcamImage,
-                config: webcamConfig,
+                config: liveConfig,
                 borderHex: pointerConfig.hexColor
             )
         }

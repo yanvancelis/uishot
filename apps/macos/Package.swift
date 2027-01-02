@@ -36,6 +36,9 @@ let package = Package(
             path: "Sources/UishotApp",
             swiftSettings: [
                 .unsafeFlags(["-swift-version", "5"])
+            ],
+            linkerSettings: [
+                .linkedFramework("ScreenCaptureKit")
             ]
         ),
     ]

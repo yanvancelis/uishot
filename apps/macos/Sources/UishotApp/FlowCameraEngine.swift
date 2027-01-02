@@ -13,7 +13,7 @@ struct CameraInputDevice: Identifiable, Hashable, Sendable {
     let name: String
 }
 
-enum WebcamCorner: String, CaseIterable, Identifiable, Sendable {
+enum WebcamCorner: String, CaseIterable, Identifiable, Codable, Sendable {
     case topLeft
     case topRight
     case bottomLeft
@@ -40,7 +40,7 @@ enum WebcamCorner: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum WebcamShape: String, CaseIterable, Identifiable, Sendable {
+enum WebcamShape: String, CaseIterable, Identifiable, Codable, Sendable {
     case circle
     case rounded
     case cutout
@@ -56,7 +56,7 @@ enum WebcamShape: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum WebcamSize: String, CaseIterable, Identifiable, Sendable {
+enum WebcamSize: String, CaseIterable, Identifiable, Codable, Sendable {
     case small
     case medium
     case large
@@ -88,7 +88,7 @@ enum WebcamSize: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-struct WebcamConfig: Equatable, Sendable {
+struct WebcamConfig: Equatable, Codable, Sendable {
     var isVisible: Bool = true
     var corner: WebcamCorner = .bottomLeft
     var shape: WebcamShape = .circle

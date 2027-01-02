@@ -245,7 +245,7 @@ private struct RouteRowView: View {
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(route.path)
-                        .font(.system(size: 12.5, weight: route.depth == 0 ? .semibold : .regular, design: .monospaced))
+                        .font(.system(size: 12.5, weight: route.depth == 0 ? .semibold : .regular))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.middle)

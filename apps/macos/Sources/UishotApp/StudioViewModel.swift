@@ -46,11 +46,13 @@ enum AspectRatioPreset: String, CaseIterable, Identifiable {
     }
 }
 
-struct StudioShot: Identifiable, Hashable {
-    let id = UUID()
-    let filename: String
-    let filePath: String
-    let thumbnailPath: String
+struct StudioShot: Identifiable, Hashable, Sendable {
+    let id: UUID
+    let createdAt: Date
+    var customName: String?
+    var filename: String
+    var filePath: String
+    var thumbnailPath: String
     let mime: String
     let presetId: String
     let theme: String
@@ -61,6 +63,42 @@ struct StudioShot: Identifiable, Hashable {
     let pixelHeight: UInt32
     let bytesLen: UInt64
     let elapsedMs: UInt64
+
+    init(
+        id: UUID = UUID(),
+        createdAt: Date = Date(),
+        customName: String? = nil,
+        filename: String,
+        filePath: String,
+        thumbnailPath: String,
+        mime: String,
+        presetId: String,
+        theme: String,
+        scale: UInt8,
+        cssWidth: UInt32,
+        cssHeight: UInt32,
+        pixelWidth: UInt32,
+        pixelHeight: UInt32,
+        bytesLen: UInt64,
+        elapsedMs: UInt64
+    ) {
+        self.id = id
+        self.createdAt = createdAt
+        self.customName = customName
+        self.filename = filename
+        self.filePath = filePath
+        self.thumbnailPath = thumbnailPath
+        self.mime = mime
+        self.presetId = presetId
+        self.theme = theme
+        self.scale = scale
+        self.cssWidth = cssWidth
+        self.cssHeight = cssHeight
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.bytesLen = bytesLen
+        self.elapsedMs = elapsedMs
+    }
 
     var fileURL: URL { URL(fileURLWithPath: filePath) }
     var thumbURL: URL { URL(fileURLWithPath: thumbnailPath) }
@@ -118,6 +156,11 @@ private final class RouteCrawlCallbackBridge: RouteCrawlEventListener, @unchecke
     }
 }
 
+enum ExpandedLibraryPreview: Equatable, Sendable {
+    case shot(sessionId: UUID, shotId: UUID)
+    case media(sessionId: UUID, mediaId: UUID)
+}
+
 @Observable
 @MainActor
 final class StudioViewModel {
@@ -129,6 +172,7 @@ final class StudioViewModel {
     private static let selectedMicDefaultsKey = "selectedMicId"
     private static let selectedCameraDefaultsKey = "selectedCameraId"
     private static let recordingQualityDefaultsKey = "recordingQuality"
+    private static let projectsLibraryDefaultsKey = "projectsLibraryDirectory"
 
     let engine: UishotEngine
     let presets: [FfiPreset]
@@ -207,6 +251,34 @@ final class StudioViewModel {
     var isEditingAddress: Bool = false
     private var lastObservedLiveUrl: String = ""
 
+    var captureChannel: CaptureSourceChannel = .browser
+    var showDesktopPickerOverlay: Bool = false
+    var desktopDisplays: [DesktopDisplaySource] = []
+    var desktopWindows: [DesktopWindowSource] = []
+    var isLoadingDesktopSources: Bool = false
+    var desktopPermissionDenied: Bool = false
+    var desktopTarget: DesktopCaptureTarget? = nil
+    var desktopPreviewImage: CGImage? = nil
+    var desktopPreviewLogicalSize: CGSize = CGSize(width: 1280, height: 800)
+    var isDesktopStreamActive: Bool = false
+    var isDesktopFloatingHUDVisible: Bool = false
+    var desktopHudFeedback: String? = nil
+    var desktopScale: Int = 2
+    var desktopIncludeWindowShadow: Bool = true
+    var desktopOpaqueWindowBackground: Bool = false
+    var desktopShowSystemCursorInShot: Bool = false
+    var desktopHideSystemCursorInRecording: Bool = true
+
+    private let desktopStream = DesktopLiveStreamEngine()
+    private let desktopEncodeQueue = DispatchQueue(label: "com.uishot.desktop.encode", qos: .userInitiated)
+    private var desktopCursorTask: Task<Void, Never>?
+    private var desktopLiveFrameImage: CGImage? = nil
+    private var desktopHasExtractedPaletteForTarget: Bool = false
+    private var desktopRecordingStartedFromHUD: Bool = false
+    private let desktopHUDController = DesktopFloatingHUDController()
+    private var desktopHudFeedbackTask: Task<Void, Never>?
+    private var desktopLastEncodeUptime: TimeInterval = -1
+
     var localhostServices: [FfiLocalhostService] = []
     var isScanningLocalhost: Bool = false
     private var periodicLocalhostTask: Task<Void, Never>?
@@ -227,6 +299,37 @@ final class StudioViewModel {
     var lastRecordedFlow: RecordedFlowSession?
     var showFlowReviewSheet: Bool = false
 
+    var projectsLibraryDirectory: URL
+    var showProjectsFolderOnboarding: Bool = false
+    var sessions: [StudioSessionRecord] = []
+    var activeSessionId: UUID?
+    var showLibraryOverlay: Bool = false
+    var openedLibrarySessionId: UUID?
+    var expandedLibraryPreview: ExpandedLibraryPreview? = nil
+    var showFloatingCaptureStack: Bool = false
+    var isLoadingTake: Bool = false
+    var isCopyingTakeMedia: Bool = false
+    var clipboardFeedback: String?
+    var activeFlowExportPreset: FlowExportPreset = .retina
+
+    var activeSession: StudioSessionRecord? {
+        guard let id = activeSessionId else { return nil }
+        return sessions.first { $0.id == id }
+    }
+
+    var recordedTakes: [SavedFlowTake] {
+        sessions.flatMap(\.takes).sorted { $0.startedAt > $1.startedAt }
+    }
+
+    var projectsLibraryDisplayPath: String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let path = projectsLibraryDirectory.path
+        if path.hasPrefix(home) {
+            return "~" + path.dropFirst(home.count)
+        }
+        return path
+    }
+
     var audioInputDevices: [AudioInputDevice] = []
     var selectedMicId: String = "default"
     var lastNonEmptyMicId: String = "default"
@@ -241,13 +344,7 @@ final class StudioViewModel {
     var cameraInputDevices: [CameraInputDevice] = []
     var selectedCameraId: String = ""
     var lastNonEmptyCameraId: String = "default"
-    var webcamConfig = WebcamConfig() {
-        didSet {
-            if oldValue.shape != webcamConfig.shape {
-                cameraRecorder?.setRemoveBackground(webcamConfig.shape == .cutout)
-            }
-        }
-    }
+    var webcamConfig = WebcamConfig()
     var isWebcamActive: Bool = false
     var liveWebcamImage: CGImage?
     var cameraWarning: String?
@@ -280,7 +377,6 @@ final class StudioViewModel {
     var quickLookURL: URL?
     var focusUrlTrigger: Int = 0
 
-    var showCapturesOverlay: Bool = false
     var showAdvancedSheet: Bool = false
     var showRouteCrawlSheet: Bool = false
     var savedAllFeedback: Bool = false
@@ -335,6 +431,15 @@ final class StudioViewModel {
                 .appendingPathComponent("Pictures/Capturas", isDirectory: true)
         }
 
+        if let savedLibrary = UserDefaults.standard.string(forKey: Self.projectsLibraryDefaultsKey), !savedLibrary.isEmpty {
+            self.projectsLibraryDirectory = URL(fileURLWithPath: savedLibrary, isDirectory: true)
+            self.showProjectsFolderOnboarding = false
+        } else {
+            self.projectsLibraryDirectory = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Movies/uishot", isDirectory: true)
+            self.showProjectsFolderOnboarding = true
+        }
+
         // Em modo Automático, baixa o Chromium integrado silenciosamente na 1ª abertura
         // para não depender nem acionar permissões sobre apps em /Applications.
         if self.selectedBrowserPath.isEmpty && !self.availableBrowsers.contains(where: { $0.source == "managed" }) {
@@ -374,6 +479,10 @@ final class StudioViewModel {
             self.recordingQuality = parsedQuality
         }
 
+        if !self.showProjectsFolderOnboarding {
+            self.refreshSavedTakes()
+        }
+
         self.startPeriodicLocalhostScan()
     }
 
@@ -406,7 +515,7 @@ final class StudioViewModel {
     }
 
     func syncCameraPreviewState() {
-        let wantsCamera = (toolbarActionMode == .record && !selectedCameraId.isEmpty && !showFlowReviewSheet)
+        let wantsCamera = (toolbarActionMode == .record && !selectedCameraId.isEmpty && !showFlowReviewSheet && !showLibraryOverlay && !showDesktopPickerOverlay)
             || (isRecordingFlow && isWebcamActive)
 
         if wantsCamera {
@@ -485,7 +594,7 @@ final class StudioViewModel {
         periodicLocalhostTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                if !self.isLiveActive && !self.isOpeningLive && !self.showCapturesOverlay {
+                if !self.isLiveActive && !self.isOpeningLive && !self.showLibraryOverlay {
                     self.refreshLocalhostServices()
                 }
                 try? await Task.sleep(for: .seconds(6))
@@ -744,7 +853,14 @@ final class StudioViewModel {
     }
 
     var canCapture: Bool {
-        !urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && jobCount > 0
+        if captureChannel == .desktop {
+            return desktopTarget != nil
+        }
+        return !urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && jobCount > 0
+    }
+
+    var canRecord: Bool {
+        captureChannel == .desktop ? desktopTarget != nil : isLiveActive
     }
 
     var progressFraction: Double {
@@ -1128,7 +1244,12 @@ final class StudioViewModel {
     }
 
     func startFlowRecording() {
+        if captureChannel == .desktop {
+            startDesktopFlowRecording()
+            return
+        }
         guard isLiveActive, !isRecordingFlow else { return }
+        showLibraryOverlay = false
         errorMessage = nil
 
         recordingStartUptime = ProcessInfo.processInfo.systemUptime
@@ -1173,11 +1294,13 @@ final class StudioViewModel {
         cameraWarning = nil
         refreshPagePrimaryColors()
 
-        // Ajusta resolução real do screencast para a qualidade escolhida (ex: 2x Retina).
-        engine.liveSetScreencastQuality(
-            scale: recordingQuality.scale,
-            jpegQuality: recordingQuality.jpegQuality
-        )
+        // Ajusta resolução real do screencast somente se diferir do padrão ao vivo (2x Retina, JPEG 90).
+        if recordingQuality.scale != 2.0 || recordingQuality.jpegQuality != 90 {
+            engine.liveSetScreencastQuality(
+                scale: recordingQuality.scale,
+                jpegQuality: recordingQuality.jpegQuality
+            )
+        }
 
         if !selectedCameraId.isEmpty {
             if cameraRecorder != nil {
@@ -1327,7 +1450,42 @@ final class StudioViewModel {
     }
 
     func markManualFlowStep() {
-        guard isRecordingFlow, let jpeg = lastLiveFrameJpeg else { return }
+        guard isRecordingFlow else { return }
+        if captureChannel == .desktop {
+            guard let cgImg = desktopLiveFrameImage else { return }
+            let t = recordingTimestamp()
+            let num = recSteps.count + 1
+            let stepId = UUID()
+            let targetUrl = desktopTarget.map { "desktop://\($0.displayLabelForSession)" } ?? "desktop://Tela"
+            let size = desktopPreviewLogicalSize
+            let quality = Int(recordingQuality.jpegQuality)
+            desktopEncodeQueue.async { [weak self] in
+                guard let jpeg = DesktopLiveStreamEngine.encodeJPEG(cgImg, quality: quality) else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.isRecordingFlow else { return }
+                    self.recSteps.append(
+                        RecordedFlowStep(
+                            id: stepId,
+                            title: "Tela \(num)",
+                            url: targetUrl,
+                            timestamp: t,
+                            kind: .manual,
+                            clickCssPoint: nil,
+                            selector: nil,
+                            jpegData: jpeg,
+                            cssSize: size,
+                            isIncluded: true
+                        )
+                    )
+                    self.recordedStepsCount = self.recSteps.count
+                    if self.isDesktopFloatingHUDVisible {
+                        self.showDesktopHudFeedback("Passo \(num) marcado")
+                    }
+                }
+            }
+            return
+        }
+        guard let jpeg = lastLiveFrameJpeg else { return }
         let t = recordingTimestamp()
         let currentUrl = lastObservedLiveUrl.isEmpty ? urlText : lastObservedLiveUrl
         let num = recSteps.count + 1
@@ -1370,10 +1528,7 @@ final class StudioViewModel {
             }
             let recorder = FlowCameraRecorder()
             do {
-                try recorder.start(
-                    deviceId: deviceId,
-                    removeBackground: self.webcamConfig.shape == .cutout
-                ) { [weak self] image, jpegData in
+                try recorder.start(deviceId: deviceId) { [weak self] image, jpegData in
                     Task { @MainActor [weak self] in
                         guard let self else { return }
                         let allowStandby = self.toolbarActionMode == .record && !self.showFlowReviewSheet && !self.selectedCameraId.isEmpty
@@ -1418,6 +1573,10 @@ final class StudioViewModel {
     }
 
     func stopFlowRecording() {
+        if captureChannel == .desktop && isRecordingFlow {
+            stopDesktopFlowRecording()
+            return
+        }
         guard isRecordingFlow else { return }
         recordingTimerTask?.cancel()
         recordingTimerTask = nil
@@ -1435,9 +1594,9 @@ final class StudioViewModel {
             cameraRecorder = nil
         }
 
-        // Restaura preview ao vivo leve após finalizar a gravação.
-        if isLiveActive {
-            engine.liveSetScreencastQuality(scale: 1.0, jpegQuality: 82)
+        // Restaura preview ao vivo padrão (2x Retina, JPEG 90) se a gravação usou outro perfil.
+        if isLiveActive && (recordingQuality.scale != 2.0 || recordingQuality.jpegQuality != 90) {
+            engine.liveSetScreencastQuality(scale: 2.0, jpegQuality: 90)
         }
 
         if let jpeg = lastLiveFrameJpeg, recPageFrames.isEmpty {
@@ -1458,11 +1617,17 @@ final class StudioViewModel {
         let recorder = audioRecorder
         audioRecorder = nil
 
+        let takeId = UUID()
+        let takeName = defaultTakeName(for: baseUrl)
+
         if let recorder {
             Task { @MainActor [weak self] in
                 let savedAudioURL = await recorder.stop()
                 guard let self else { return }
                 let session = RecordedFlowSession(
+                    id: takeId,
+                    name: takeName,
+                    projectFolderURL: nil,
                     startedAt: startedAt,
                     duration: duration,
                     cssSize: cssSize,
@@ -1480,9 +1645,13 @@ final class StudioViewModel {
                 )
                 self.lastRecordedFlow = session
                 self.showFlowReviewSheet = true
+                self.autoSaveNewRecording(session)
             }
         } else {
             let session = RecordedFlowSession(
+                id: takeId,
+                name: takeName,
+                projectFolderURL: nil,
                 startedAt: startedAt,
                 duration: duration,
                 cssSize: cssSize,
@@ -1500,6 +1669,7 @@ final class StudioViewModel {
             )
             lastRecordedFlow = session
             showFlowReviewSheet = true
+            autoSaveNewRecording(session)
         }
     }
 
@@ -1507,6 +1677,770 @@ final class StudioViewModel {
         guard var flow = lastRecordedFlow else { return }
         flow.transcript = segments
         lastRecordedFlow = flow
+    }
+
+    func confirmProjectsLibraryDirectory(_ url: URL) {
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        projectsLibraryDirectory = url
+        UserDefaults.standard.set(url.path, forKey: Self.projectsLibraryDefaultsKey)
+        showProjectsFolderOnboarding = false
+        refreshSavedTakes()
+    }
+
+    func chooseProjectsLibraryDirectory(confirmOnboarding: Bool = false) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Selecionar"
+        panel.message = "Escolha a pasta onde o uishot salvará automaticamente suas sessões de prints e vídeos."
+        panel.directoryURL = projectsLibraryDirectory
+        guard panel.runModal() == .OK, let selected = panel.url else { return }
+        if confirmOnboarding {
+            confirmProjectsLibraryDirectory(selected)
+        } else {
+            try? FileManager.default.createDirectory(at: selected, withIntermediateDirectories: true)
+            projectsLibraryDirectory = selected
+            UserDefaults.standard.set(selected.path, forKey: Self.projectsLibraryDefaultsKey)
+            activeSessionId = nil
+            shots = []
+            refreshSavedTakes()
+        }
+    }
+
+    func openProjectsLibraryInFinder() {
+        try? FileManager.default.createDirectory(at: projectsLibraryDirectory, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(projectsLibraryDirectory)
+    }
+
+    func refreshSavedTakes() {
+        let dir = projectsLibraryDirectory
+        Task.detached { [weak self] in
+            let loaded = StudioSessionStore.listSessions(in: dir)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.sessions = loaded
+                if let activeId = self.activeSessionId,
+                   let match = loaded.first(where: { $0.id == activeId }) {
+                    self.shots = match.shots
+                } else if self.activeSessionId == nil,
+                          let latest = loaded.first(where: { !$0.isLegacyTakeFolder }) {
+                    self.activeSessionId = latest.id
+                    self.shots = latest.shots
+                }
+            }
+        }
+    }
+
+    func openLibraryOverview() {
+        showDesktopPickerOverlay = false
+        openedLibrarySessionId = nil
+        expandedLibraryPreview = nil
+        showFloatingCaptureStack = false
+        refreshSavedTakes()
+        showLibraryOverlay = true
+    }
+
+    func openActiveSessionInLibrary() {
+        showDesktopPickerOverlay = false
+        if let activeId = activeSessionId, sessions.contains(where: { $0.id == activeId }) {
+            openedLibrarySessionId = activeId
+        } else {
+            openedLibrarySessionId = nil
+        }
+        expandedLibraryPreview = nil
+        showFloatingCaptureStack = false
+        refreshSavedTakes()
+        showLibraryOverlay = true
+    }
+
+    @discardableResult
+    func ensureActiveSession(forUrl rawUrl: String) -> StudioSessionRecord {
+        if let idx = sessions.firstIndex(where: { $0.id == activeSessionId }),
+           !sessions[idx].isLegacyTakeFolder {
+            if sessions[idx].baseUrl.isEmpty && !rawUrl.isEmpty {
+                sessions[idx].baseUrl = rawUrl
+                if sessions[idx].name.hasPrefix("Nova sessão") {
+                    let autoName = defaultSessionName(for: rawUrl, index: sessions.count)
+                    sessions[idx].name = autoName
+                    renameSession(id: sessions[idx].id, newName: autoName)
+                } else {
+                    persistSessionInBackground(sessions[idx])
+                }
+            }
+            return sessions[idx]
+        }
+
+        let name = defaultSessionName(for: rawUrl, index: sessions.count + 1)
+        if let created = try? StudioSessionStore.createSession(
+            name: name,
+            baseUrl: rawUrl,
+            in: projectsLibraryDirectory
+        ) {
+            sessions.insert(created, at: 0)
+            activeSessionId = created.id
+            shots = []
+            return created
+        }
+
+        let fallbackDir = sessionDirectory.appendingPathComponent("session-fallback-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: fallbackDir.appendingPathComponent("shots"), withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: fallbackDir.appendingPathComponent("takes"), withIntermediateDirectories: true)
+        let fallback = StudioSessionRecord(
+            id: UUID(),
+            name: name,
+            createdAt: Date(),
+            updatedAt: Date(),
+            baseUrl: rawUrl,
+            folderURL: fallbackDir,
+            isLegacyTakeFolder: false,
+            shots: [],
+            takes: [],
+            exports: []
+        )
+        sessions.insert(fallback, at: 0)
+        activeSessionId = fallback.id
+        shots = []
+        return fallback
+    }
+
+    func startNewSession() {
+        let name = "Nova sessão \(sessions.count + 1)"
+        if let created = try? StudioSessionStore.createSession(
+            name: name,
+            baseUrl: "",
+            in: projectsLibraryDirectory
+        ) {
+            sessions.insert(created, at: 0)
+            activeSessionId = created.id
+        } else {
+            activeSessionId = nil
+        }
+        shots = []
+        capturedUrls = []
+        lastCapturedUrl = ""
+        hasUnsavedShots = false
+        openedLibrarySessionId = nil
+        expandedLibraryPreview = nil
+        showFloatingCaptureStack = false
+        showLibraryOverlay = false
+    }
+
+    func setActiveSession(_ sessionId: UUID) {
+        guard let match = sessions.first(where: { $0.id == sessionId }), !match.isLegacyTakeFolder else { return }
+        activeSessionId = match.id
+        shots = match.shots
+        showLibraryOverlay = false
+        openedLibrarySessionId = nil
+        expandedLibraryPreview = nil
+        showFloatingCaptureStack = false
+    }
+
+    private func persistSessionInBackground(_ session: StudioSessionRecord) {
+        guard !session.isLegacyTakeFolder else { return }
+        let snapshot = session
+        Task.detached {
+            try? StudioSessionStore.saveSessionManifest(snapshot)
+        }
+    }
+
+    private func defaultSessionName(for rawUrl: String, index: Int) -> String {
+        if rawUrl.hasPrefix("desktop://") {
+            let label = String(rawUrl.dropFirst("desktop://".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return label.isEmpty ? "Sessão \(index) · Tela" : "Sessão \(index) · \(label)"
+        }
+        if !rawUrl.isEmpty,
+           let parsed = URL(string: rawUrl.contains("://") ? rawUrl : "https://\(rawUrl)"),
+           let host = parsed.host,
+           !host.isEmpty {
+            let cleanHost = host.replacingOccurrences(of: "www.", with: "")
+            return "Sessão \(index) · \(cleanHost)"
+        }
+        return "Sessão \(index)"
+    }
+
+    private func defaultTakeName(for rawUrl: String) -> String {
+        let sessionTakesCount = activeSession?.takes.count ?? recordedTakes.count
+        let nextIndex = sessionTakesCount + 1
+        if rawUrl.hasPrefix("desktop://") {
+            let label = String(rawUrl.dropFirst("desktop://".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return label.isEmpty ? "Vídeo \(nextIndex) · Tela" : "Vídeo \(nextIndex) · \(label)"
+        }
+        if !rawUrl.isEmpty,
+           let parsed = URL(string: rawUrl.contains("://") ? rawUrl : "https://\(rawUrl)"),
+           let host = parsed.host,
+           !host.isEmpty {
+            let cleanHost = host.replacingOccurrences(of: "www.", with: "")
+            return "Vídeo \(nextIndex) · \(cleanHost)"
+        }
+        return "Vídeo \(nextIndex)"
+    }
+
+    private func autoSaveNewRecording(_ session: RecordedFlowSession) {
+        let active = ensureActiveSession(forUrl: session.baseUrl)
+        let takesDir = active.folderURL.appendingPathComponent("takes", isDirectory: true)
+        let activeId = active.id
+        let ptrConfig = pointerConfig
+        let camConfig = webcamConfig
+        let preset = recordingQuality.defaultExportPreset
+        activeFlowExportPreset = preset
+
+        Task.detached { [weak self] in
+            do {
+                let result = try FlowProjectStore.saveNewTake(
+                    session: session,
+                    pointerConfig: ptrConfig,
+                    webcamConfig: camConfig,
+                    exportPreset: preset,
+                    in: takesDir
+                )
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    if var current = self.lastRecordedFlow, current.id == session.id {
+                        current.projectFolderURL = result.folderURL
+                        if let persistedAudio = result.persistedAudioURL {
+                            current.audioURL = persistedAudio
+                        }
+                        self.lastRecordedFlow = current
+                    }
+                    if let idx = self.sessions.firstIndex(where: { $0.id == activeId }) {
+                        self.sessions[idx].takes.removeAll { $0.id == result.summary.id }
+                        self.sessions[idx].takes.insert(result.summary, at: 0)
+                        self.sessions[idx].updatedAt = Date()
+                        self.persistSessionInBackground(self.sessions[idx])
+                        let updatedRecord = self.sessions.remove(at: idx)
+                        self.sessions.insert(updatedRecord, at: 0)
+                    }
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.errorMessage = "Não foi possível salvar o vídeo automaticamente: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    func saveCurrentFlowEdits(
+        name: String,
+        steps: [RecordedFlowStep],
+        transcript: [TranscriptSegment],
+        exportPreset: FlowExportPreset
+    ) {
+        guard var current = lastRecordedFlow else { return }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedName.isEmpty {
+            current.name = trimmedName
+        }
+        current.steps = steps
+        current.transcript = transcript
+        lastRecordedFlow = current
+        activeFlowExportPreset = exportPreset
+
+        guard let folderURL = current.projectFolderURL else { return }
+        let finalName = current.name
+        let ptrConfig = pointerConfig
+        let camConfig = webcamConfig
+
+        Task.detached { [weak self] in
+            guard let result = try? FlowProjectStore.updateTakeMetadata(
+                folderURL: folderURL,
+                name: finalName,
+                steps: steps,
+                transcript: transcript,
+                pointerConfig: ptrConfig,
+                webcamConfig: camConfig,
+                exportPreset: exportPreset
+            ) else { return }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                if var current = self.lastRecordedFlow, current.id == result.summary.id {
+                    current.projectFolderURL = result.newFolderURL
+                    if let newAudio = result.newAudioURL {
+                        current.audioURL = newAudio
+                    }
+                    self.lastRecordedFlow = current
+                }
+                for sIdx in self.sessions.indices {
+                    if let tIdx = self.sessions[sIdx].takes.firstIndex(where: { $0.id == result.summary.id }) {
+                        self.sessions[sIdx].takes[tIdx] = result.summary
+                        self.sessions[sIdx].updatedAt = Date()
+                        if self.sessions[sIdx].isLegacyTakeFolder {
+                            let old = self.sessions[sIdx]
+                            self.sessions[sIdx] = StudioSessionRecord(
+                                id: old.id,
+                                name: result.summary.name,
+                                createdAt: old.createdAt,
+                                updatedAt: Date(),
+                                baseUrl: old.baseUrl,
+                                folderURL: result.newFolderURL,
+                                isLegacyTakeFolder: true,
+                                shots: old.shots,
+                                takes: [result.summary],
+                                exports: old.exports
+                            )
+                        } else {
+                            self.persistSessionInBackground(self.sessions[sIdx])
+                        }
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    func renameSession(id: UUID, newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let idx = sessions.firstIndex(where: { $0.id == id }) else { return }
+        let target = sessions[idx]
+        sessions[idx].name = trimmed
+        sessions[idx].updatedAt = Date()
+        if target.isLegacyTakeFolder, !sessions[idx].takes.isEmpty {
+            sessions[idx].takes[0].name = trimmed
+        }
+        Task.detached { [weak self] in
+            guard let updated = try? StudioSessionStore.renameSession(target, newName: trimmed) else { return }
+            await MainActor.run { [weak self] in
+                guard let self, let matchIdx = self.sessions.firstIndex(where: { $0.id == updated.id }) else { return }
+                let oldFolderPath = self.sessions[matchIdx].folderURL.standardizedFileURL.path
+                self.sessions[matchIdx] = updated
+                if self.activeSessionId == updated.id {
+                    self.shots = updated.shots
+                }
+                if var flow = self.lastRecordedFlow,
+                   let flowFolder = flow.projectFolderURL?.standardizedFileURL.path,
+                   flowFolder.hasPrefix(oldFolderPath) {
+                    let newBase = updated.folderURL.standardizedFileURL.path
+                    let suffix = String(flowFolder.dropFirst(oldFolderPath.count))
+                    flow.projectFolderURL = URL(fileURLWithPath: newBase + suffix, isDirectory: true)
+                    if let audioPath = flow.audioURL?.standardizedFileURL.path,
+                       audioPath.hasPrefix(oldFolderPath) {
+                        let audioSuffix = String(audioPath.dropFirst(oldFolderPath.count))
+                        flow.audioURL = URL(fileURLWithPath: newBase + audioSuffix)
+                    }
+                    self.lastRecordedFlow = flow
+                }
+            }
+        }
+    }
+
+    func renameShot(id shotId: UUID, inSessionId sessionId: UUID, newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let sIdx = sessions.firstIndex(where: { $0.id == sessionId }),
+              let shot = sessions[sIdx].shots.first(where: { $0.id == shotId }) else { return }
+        let sessionSnapshot = sessions[sIdx]
+        if let idx = sessions[sIdx].shots.firstIndex(where: { $0.id == shotId }) {
+            sessions[sIdx].shots[idx].customName = trimmed
+        }
+        if activeSessionId == sessionId, let aIdx = shots.firstIndex(where: { $0.id == shotId }) {
+            shots[aIdx].customName = trimmed
+        }
+        Task.detached { [weak self] in
+            guard let updated = try? StudioSessionStore.renameShot(shot, in: sessionSnapshot, newName: trimmed) else { return }
+            await MainActor.run { [weak self] in
+                guard let self, let matchIdx = self.sessions.firstIndex(where: { $0.id == updated.id }) else { return }
+                self.sessions[matchIdx] = updated
+                if self.activeSessionId == updated.id {
+                    self.shots = updated.shots
+                }
+            }
+        }
+    }
+
+    func deleteSession(_ session: StudioSessionRecord) {
+        let folderURL = session.folderURL
+        let sessionId = session.id
+        sessions.removeAll { $0.id == sessionId }
+        if openedLibrarySessionId == sessionId {
+            openedLibrarySessionId = nil
+        }
+        if let preview = expandedLibraryPreview {
+            switch preview {
+            case .shot(let sid, _), .media(let sid, _):
+                if sid == sessionId { expandedLibraryPreview = nil }
+            }
+        }
+        if activeSessionId == sessionId {
+            activeSessionId = sessions.first(where: { !$0.isLegacyTakeFolder })?.id
+            shots = activeSession?.shots ?? []
+        }
+        if let currentTakeId = lastRecordedFlow?.id,
+           session.takes.contains(where: { $0.id == currentTakeId }) {
+            lastRecordedFlow = nil
+        }
+        Task.detached {
+            try? StudioSessionStore.deleteSession(at: folderURL)
+        }
+    }
+
+    func renameTake(id: UUID, newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var foundFolderURL: URL?
+        for sIdx in sessions.indices {
+            if let tIdx = sessions[sIdx].takes.firstIndex(where: { $0.id == id }) {
+                foundFolderURL = sessions[sIdx].takes[tIdx].folderURL
+                sessions[sIdx].takes[tIdx].name = trimmed
+                if sessions[sIdx].isLegacyTakeFolder {
+                    sessions[sIdx].name = trimmed
+                }
+                break
+            }
+        }
+        guard let folderURL = foundFolderURL else { return }
+        if var current = lastRecordedFlow, current.id == id {
+            current.name = trimmed
+            lastRecordedFlow = current
+        }
+        Task.detached { [weak self] in
+            guard let result = try? FlowProjectStore.renameTake(folderURL: folderURL, newName: trimmed) else { return }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                if var current = self.lastRecordedFlow, current.id == result.summary.id {
+                    current.projectFolderURL = result.newFolderURL
+                    if let newAudio = result.newAudioURL {
+                        current.audioURL = newAudio
+                    }
+                    self.lastRecordedFlow = current
+                }
+                for sIdx in self.sessions.indices {
+                    if let tIdx = self.sessions[sIdx].takes.firstIndex(where: { $0.id == result.summary.id }) {
+                        self.sessions[sIdx].takes[tIdx] = result.summary
+                        if self.sessions[sIdx].isLegacyTakeFolder {
+                            let old = self.sessions[sIdx]
+                            self.sessions[sIdx] = StudioSessionRecord(
+                                id: old.id,
+                                name: result.summary.name,
+                                createdAt: old.createdAt,
+                                updatedAt: Date(),
+                                baseUrl: old.baseUrl,
+                                folderURL: result.newFolderURL,
+                                isLegacyTakeFolder: true,
+                                shots: old.shots,
+                                takes: [result.summary],
+                                exports: old.exports
+                            )
+                        } else {
+                            self.persistSessionInBackground(self.sessions[sIdx])
+                        }
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    func openTake(_ take: SavedFlowTake) {
+        guard !isLoadingTake else { return }
+        isLoadingTake = true
+        let folderURL = take.folderURL
+        Task.detached { [weak self] in
+            do {
+                let loaded = try FlowProjectStore.loadTake(from: folderURL)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isLoadingTake = false
+                    self.pointerConfig = loaded.pointerConfig
+                    self.webcamConfig = loaded.webcamConfig
+                    self.activeFlowExportPreset = loaded.exportPreset
+                    self.lastRecordedFlow = loaded.session
+                    self.showLibraryOverlay = false
+                    self.showFlowReviewSheet = true
+                    self.syncCameraPreviewState()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isLoadingTake = false
+                    self.errorMessage = "Não foi possível abrir o vídeo: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    func deleteTake(id takeId: UUID, folderURL: URL?) {
+        var legacySessionIdToRemove: UUID?
+        var resolvedFolderURL = folderURL
+        for sIdx in sessions.indices {
+            if let tIdx = sessions[sIdx].takes.firstIndex(where: { $0.id == takeId }) {
+                if resolvedFolderURL == nil {
+                    resolvedFolderURL = sessions[sIdx].takes[tIdx].folderURL
+                }
+                if sessions[sIdx].isLegacyTakeFolder {
+                    legacySessionIdToRemove = sessions[sIdx].id
+                } else {
+                    sessions[sIdx].takes.remove(at: tIdx)
+                    sessions[sIdx].updatedAt = Date()
+                    persistSessionInBackground(sessions[sIdx])
+                }
+                break
+            }
+        }
+        if let legacyId = legacySessionIdToRemove {
+            sessions.removeAll { $0.id == legacyId }
+            if openedLibrarySessionId == legacyId {
+                openedLibrarySessionId = nil
+            }
+        }
+        if lastRecordedFlow?.id == takeId {
+            lastRecordedFlow = nil
+        }
+        if let url = resolvedFolderURL {
+            Task.detached {
+                try? FlowProjectStore.deleteTake(at: url)
+            }
+        }
+    }
+
+    func deleteTake(_ take: SavedFlowTake) {
+        deleteTake(id: take.id, folderURL: take.folderURL)
+    }
+
+    func showClipboardFeedback(_ message: String) {
+        clipboardFeedback = message
+        statusText = message
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(2400))
+            if self?.clipboardFeedback == message {
+                self?.clipboardFeedback = nil
+            }
+        }
+    }
+
+    func copyGifFileToClipboard(_ url: URL) {
+        guard let data = try? Data(contentsOf: url) else { return }
+        let item = NSPasteboardItem()
+        item.setData(url.dataRepresentation, forType: .fileURL)
+        item.setData(data, forType: NSPasteboard.PasteboardType(UTType.gif.identifier))
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.writeObjects([item])
+        showClipboardFeedback("GIF copiado para colar")
+    }
+
+    func copyVideoFileToClipboard(_ url: URL) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.writeObjects([url as NSURL])
+        showClipboardFeedback("Vídeo MP4 copiado para colar")
+    }
+
+    func copyTakeToClipboard(_ take: SavedFlowTake, asGif: Bool) {
+        guard !isCopyingTakeMedia else { return }
+        isCopyingTakeMedia = true
+        let folderURL = take.folderURL
+
+        Task.detached { [weak self] in
+            do {
+                let loaded = try FlowProjectStore.loadTake(from: folderURL)
+                let fm = FileManager.default
+                let clipDir = fm.temporaryDirectory.appendingPathComponent("uishot-clipboard", isDirectory: true)
+                try? fm.createDirectory(at: clipDir, withIntermediateDirectories: true)
+
+                if asGif {
+                    let outURL = clipDir.appendingPathComponent("uishot-clip-\(UUID().uuidString).gif")
+                    let saved = try FlowExporter.exportGif(
+                        session: loaded.session,
+                        pointerConfig: loaded.pointerConfig,
+                        webcamConfig: loaded.webcamConfig,
+                        subtitles: loaded.session.transcript,
+                        includeSubtitles: !loaded.session.transcript.isEmpty,
+                        maxWidth: FlowExportPreset.web.gifMaxWidth,
+                        fps: FlowExportPreset.web.gifFps,
+                        destinationURL: outURL,
+                        onProgress: { _ in }
+                    )
+                    await MainActor.run { [weak self] in
+                        self?.isCopyingTakeMedia = false
+                        self?.copyGifFileToClipboard(saved)
+                    }
+                } else {
+                    let outURL = clipDir.appendingPathComponent("uishot-clip-\(UUID().uuidString).mp4")
+                    let maxW = min(loaded.exportPreset.mp4MaxWidth, 1280)
+                    let saved = try await FlowVideoExporter.exportMP4(
+                        session: loaded.session,
+                        pointerConfig: loaded.pointerConfig,
+                        webcamConfig: loaded.webcamConfig,
+                        subtitles: loaded.session.transcript,
+                        includeSubtitles: !loaded.session.transcript.isEmpty,
+                        includeAudio: loaded.session.audioURL != nil,
+                        maxWidth: maxW,
+                        fps: loaded.exportPreset.mp4Fps,
+                        bitrate: min(loaded.exportPreset.mp4Bitrate, 3_200_000),
+                        destinationURL: outURL,
+                        onProgress: { _ in }
+                    )
+                    await MainActor.run { [weak self] in
+                        self?.isCopyingTakeMedia = false
+                        self?.copyVideoFileToClipboard(saved)
+                    }
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.isCopyingTakeMedia = false
+                    self?.errorMessage = "Não foi possível copiar o vídeo: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    func targetSessionForFlow(_ flow: RecordedFlowSession) -> StudioSessionRecord {
+        if let owner = sessions.first(where: { !$0.isLegacyTakeFolder && $0.takes.contains(where: { $0.id == flow.id }) }) {
+            return owner
+        }
+        return ensureActiveSession(forUrl: flow.baseUrl)
+    }
+
+    func registerTimelineShot(_ shot: StudioShot, inSessionId sessionId: UUID) {
+        guard let idx = sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        sessions[idx].shots.append(shot)
+        sessions[idx].updatedAt = Date()
+        if activeSessionId == sessionId {
+            shots.append(shot)
+        }
+        let updated = sessions.remove(at: idx)
+        sessions.insert(updated, at: 0)
+        persistSessionInBackground(updated)
+    }
+
+    func registerExportedMedia(_ media: StudioExportedMedia, inSessionId sessionId: UUID) {
+        guard let idx = sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        sessions[idx].exports.removeAll { $0.id == media.id }
+        sessions[idx].exports.insert(media, at: 0)
+        sessions[idx].updatedAt = Date()
+        let updated = sessions.remove(at: idx)
+        sessions.insert(updated, at: 0)
+        persistSessionInBackground(updated)
+    }
+
+    func copyExportedMediaToClipboard(_ media: StudioExportedMedia) {
+        switch media.kind {
+        case .gif:
+            copyGifFileToClipboard(media.fileURL)
+        case .mp4:
+            copyVideoFileToClipboard(media.fileURL)
+        }
+    }
+
+    func saveExportedMediaAs(_ media: StudioExportedMedia) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = media.filename
+        panel.allowedContentTypes = media.kind == .gif ? [.gif] : [.mpeg4Movie]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let dest = panel.url else { return }
+        do {
+            if FileManager.default.fileExists(atPath: dest.path) {
+                try FileManager.default.removeItem(at: dest)
+            }
+            try FileManager.default.copyItem(at: media.fileURL, to: dest)
+            NSWorkspace.shared.activateFileViewerSelecting([dest])
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func renameExportedMedia(id mediaId: UUID, inSessionId sessionId: UUID, newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let sIdx = sessions.firstIndex(where: { $0.id == sessionId }),
+              let media = sessions[sIdx].exports.first(where: { $0.id == mediaId }) else { return }
+        let sessionSnapshot = sessions[sIdx]
+        if let idx = sessions[sIdx].exports.firstIndex(where: { $0.id == mediaId }) {
+            sessions[sIdx].exports[idx].name = trimmed
+        }
+        Task.detached { [weak self] in
+            guard let updated = try? StudioSessionStore.renameExportedMedia(media, in: sessionSnapshot, newName: trimmed) else { return }
+            await MainActor.run { [weak self] in
+                guard let self, let matchIdx = self.sessions.firstIndex(where: { $0.id == updated.id }) else { return }
+                self.sessions[matchIdx] = updated
+            }
+        }
+    }
+
+    func deleteExportedMedia(_ media: StudioExportedMedia, fromSessionId sessionId: UUID) {
+        guard let sIdx = sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        let sessionSnapshot = sessions[sIdx]
+        sessions[sIdx].exports.removeAll { $0.id == media.id }
+        sessions[sIdx].updatedAt = Date()
+        if expandedLibraryPreview == .media(sessionId: sessionId, mediaId: media.id) {
+            expandedLibraryPreview = nil
+        }
+        Task.detached {
+            _ = try? StudioSessionStore.deleteExportedMedia(media, from: sessionSnapshot)
+        }
+    }
+
+    func removeShot(_ shot: StudioShot, fromSessionId sessionId: UUID? = nil) {
+        let targetSessionId = sessionId ?? activeSessionId
+        shots.removeAll { $0.id == shot.id }
+        if let targetSessionId, expandedLibraryPreview == .shot(sessionId: targetSessionId, shotId: shot.id) {
+            expandedLibraryPreview = nil
+        }
+        guard let targetSessionId,
+              let idx = sessions.firstIndex(where: { $0.id == targetSessionId }) else {
+            try? FileManager.default.removeItem(at: shot.fileURL)
+            try? FileManager.default.removeItem(at: shot.thumbURL)
+            return
+        }
+        let sessionSnapshot = sessions[idx]
+        sessions[idx].shots.removeAll { $0.id == shot.id }
+        sessions[idx].updatedAt = Date()
+        Task.detached {
+            _ = try? StudioSessionStore.deleteShot(shot, from: sessionSnapshot)
+        }
+    }
+
+    @discardableResult
+    func saveSessionShotsToFolder(_ session: StudioSessionRecord) -> Bool {
+        guard !session.shots.isEmpty else { return false }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Salvar"
+        panel.message = "Escolha a pasta para salvar os \(session.shots.count) prints de \"\(session.name)\"."
+        panel.directoryURL = outputBaseDirectory
+        guard panel.runModal() == .OK, let destDir = panel.url else { return false }
+
+        let fm = FileManager.default
+        var used: [String: Int] = [:]
+        var copied = 0
+        do {
+            try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+            for shot in session.shots {
+                let count = (used[shot.filename] ?? 0) + 1
+                used[shot.filename] = count
+                let finalName: String
+                if count == 1 {
+                    finalName = shot.filename
+                } else if let dot = shot.filename.lastIndex(of: ".") {
+                    finalName = "\(shot.filename[..<dot])_\(count)\(shot.filename[dot...])"
+                } else {
+                    finalName = "\(shot.filename)_\(count)"
+                }
+                let target = destDir.appendingPathComponent(finalName)
+                if fm.fileExists(atPath: target.path) {
+                    try fm.removeItem(at: target)
+                }
+                try fm.copyItem(at: shot.fileURL, to: target)
+                copied += 1
+            }
+            outputBaseDirectory = destDir
+            UserDefaults.standard.set(destDir.path, forKey: Self.outputDirDefaultsKey)
+            savedAllFeedback = true
+            statusText = "\(copied) captura(s) salva(s) em \(outputDisplayPath)"
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                self?.savedAllFeedback = false
+            }
+            NSWorkspace.shared.open(destDir)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
     }
 
     private func updateStepMetadata(id: UUID, title: String?, selector: String?) {
@@ -1599,13 +2533,21 @@ final class StudioViewModel {
                 guard let self else { return }
                 if !finalShots.isEmpty {
                     self.shots.append(contentsOf: finalShots)
+                    if let idx = self.sessions.firstIndex(where: { $0.id == self.activeSessionId }) {
+                        self.sessions[idx].shots.append(contentsOf: finalShots)
+                        self.sessions[idx].updatedAt = Date()
+                        self.persistSessionInBackground(self.sessions[idx])
+                        let updated = self.sessions.remove(at: idx)
+                        self.sessions.insert(updated, at: 0)
+                    }
                     self.lastCapturedUrl = capturedUrl
                     if !capturedUrl.isEmpty && !self.capturedUrls.contains(capturedUrl) {
                         self.capturedUrls.append(capturedUrl)
                     }
-                    self.hasUnsavedShots = true
+                    self.hasUnsavedShots = false
                     self.showFlowReviewSheet = false
-                    self.showCapturesOverlay = true
+                    self.openedLibrarySessionId = self.activeSessionId
+                    self.showLibraryOverlay = true
                 }
             }
         }
@@ -1673,8 +2615,10 @@ final class StudioViewModel {
             slug = "captura"
         }
 
+        let active = ensureActiveSession(forUrl: rawUrl)
+        let shotsRoot = active.folderURL.appendingPathComponent("shots", isDirectory: true)
         let runName = String(format: "run-%03d_%@", runCounter, slug)
-        let runDir = sessionDirectory.appendingPathComponent(runName, isDirectory: true)
+        let runDir = shotsRoot.appendingPathComponent(runName, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
             return runDir
@@ -1684,7 +2628,12 @@ final class StudioViewModel {
     }
 
     func startCapture() {
+        if captureChannel == .desktop {
+            startDesktopStillCapture()
+            return
+        }
         guard !isBusy, canCapture else { return }
+        showLibraryOverlay = false
         if selectedBrowserPath.isEmpty && !hasManagedBrowser && !autoDownloadFailed {
             pendingCaptureAfterDownload = true
             if !isDownloadingBrowser {
@@ -1700,6 +2649,7 @@ final class StudioViewModel {
             capturedUrls.append(rawUrl)
         }
         isBusy = true
+        showFloatingCaptureStack = true
         progressDone = 0
         progressTotal = jobCount
         statusText = "Iniciando…"
@@ -1885,6 +2835,7 @@ final class StudioViewModel {
         errorMessage = nil
         savedAllFeedback = false
         isBusy = true
+        showFloatingCaptureStack = true
         progressDone = 0
         progressTotal = multiRouteTotalJobs
         startNextQueuedRoute()
@@ -1964,31 +2915,27 @@ final class StudioViewModel {
         activeJobId = engine.startBatch(request: req, listener: listener)
     }
 
-    func removeShot(_ shot: StudioShot) {
-        shots.removeAll { $0.id == shot.id }
-        try? FileManager.default.removeItem(at: shot.fileURL)
-        try? FileManager.default.removeItem(at: shot.thumbURL)
-        if shots.isEmpty {
-            hasUnsavedShots = false
-            showCapturesOverlay = false
-        }
-    }
-
     func clearShots() {
-        let fm = FileManager.default
-        if let items = try? fm.contentsOfDirectory(at: sessionDirectory, includingPropertiesForKeys: nil) {
-            for item in items {
-                try? fm.removeItem(at: item)
-            }
-        }
         shots = []
         capturedUrls = []
         lastCapturedUrl = ""
         lastRunDirectory = nil
         hasUnsavedShots = false
-        showCapturesOverlay = false
         savedAllFeedback = false
+        showFloatingCaptureStack = false
         statusText = ""
+        if let idx = sessions.firstIndex(where: { $0.id == activeSessionId }) {
+            let oldShots = sessions[idx].shots
+            sessions[idx].shots = []
+            sessions[idx].updatedAt = Date()
+            persistSessionInBackground(sessions[idx])
+            Task.detached {
+                for shot in oldShots {
+                    try? FileManager.default.removeItem(at: shot.fileURL)
+                    try? FileManager.default.removeItem(at: shot.thumbURL)
+                }
+            }
+        }
     }
 
     func inspectLatestShot() {
@@ -2024,25 +2971,30 @@ final class StudioViewModel {
                 progressDone = Int(done)
             }
             statusText = label
-            hasUnsavedShots = true
+            hasUnsavedShots = false
             savedAllFeedback = false
-            shots.append(
-                StudioShot(
-                    filename: shot.filename,
-                    filePath: shot.filePath,
-                    thumbnailPath: shot.thumbnailPath,
-                    mime: shot.mime,
-                    presetId: shot.presetId,
-                    theme: shot.theme,
-                    scale: shot.scale,
-                    cssWidth: shot.cssWidth,
-                    cssHeight: shot.cssHeight,
-                    pixelWidth: shot.pixelWidth,
-                    pixelHeight: shot.pixelHeight,
-                    bytesLen: shot.bytesLen,
-                    elapsedMs: shot.elapsedMs
-                )
+            showFloatingCaptureStack = true
+            let newShot = StudioShot(
+                filename: shot.filename,
+                filePath: shot.filePath,
+                thumbnailPath: shot.thumbnailPath,
+                mime: shot.mime,
+                presetId: shot.presetId,
+                theme: shot.theme,
+                scale: shot.scale,
+                cssWidth: shot.cssWidth,
+                cssHeight: shot.cssHeight,
+                pixelWidth: shot.pixelWidth,
+                pixelHeight: shot.pixelHeight,
+                bytesLen: shot.bytesLen,
+                elapsedMs: shot.elapsedMs
             )
+            shots.append(newShot)
+            if let idx = sessions.firstIndex(where: { $0.id == activeSessionId }) {
+                sessions[idx].shots.append(newShot)
+                sessions[idx].updatedAt = Date()
+                persistSessionInBackground(sessions[idx])
+            }
         case .done(_, let done, let elapsedMs, _, let outputDir):
             activeJobId = nil
             if !outputDir.isEmpty {
@@ -2203,7 +3155,631 @@ final class StudioViewModel {
         }
     }
 
+    // MARK: - Canal Tela e Janela (ScreenCaptureKit)
+
+    func selectCaptureChannel(_ channel: CaptureSourceChannel) {
+        guard channel != captureChannel else { return }
+        if isRecordingFlow { return }
+        captureChannel = channel
+        errorMessage = nil
+        if channel == .browser {
+            showDesktopPickerOverlay = false
+            exitDesktopFloatingHUD(restoreMainWindow: false)
+            isDesktopStreamActive = false
+            Task {
+                await desktopStream.stop()
+            }
+        } else {
+            openDesktopPicker()
+        }
+        syncCameraPreviewState()
+    }
+
+    func openDesktopPicker() {
+        guard !isRecordingFlow else { return }
+        showLibraryOverlay = false
+        showDesktopPickerOverlay = true
+        refreshDesktopSources()
+        syncCameraPreviewState()
+    }
+
+    func refreshDesktopSources() {
+        guard !isLoadingDesktopSources else { return }
+        isLoadingDesktopSources = true
+        desktopPermissionDenied = false
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await DesktopSourceDiscovery.loadSources(generateThumbnails: true)
+                self.desktopDisplays = result.displays
+                self.desktopWindows = result.windows
+                self.desktopPermissionDenied = false
+            } catch DesktopCaptureError.permissionDenied {
+                self.desktopDisplays = []
+                self.desktopWindows = []
+                self.desktopPermissionDenied = true
+            } catch {
+                self.errorMessage = error.localizedDescription
+            }
+            self.isLoadingDesktopSources = false
+        }
+    }
+
+    func selectDesktopTarget(_ target: DesktopCaptureTarget) {
+        captureChannel = .desktop
+        desktopTarget = target
+        desktopHasExtractedPaletteForTarget = false
+        showDesktopPickerOverlay = false
+        errorMessage = nil
+        desktopPreviewLogicalSize = target.logicalSize
+
+        if let thumb = target.thumbnail,
+           let cgThumb = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            extractPaletteFromDesktopImage(cgThumb)
+        }
+
+        switch target {
+        case .display:
+            desktopPreviewImage = nil
+            desktopLiveFrameImage = nil
+            isDesktopStreamActive = false
+            Task {
+                await desktopStream.stop()
+            }
+            enterDesktopFloatingHUD(hideMainWindow: true)
+
+        case .window:
+            exitDesktopFloatingHUD(restoreMainWindow: false)
+            startDesktopWindowPreview(for: target)
+        }
+        syncCameraPreviewState()
+    }
+
+    func enterDesktopFloatingHUD(hideMainWindow: Bool) {
+        guard let target = desktopTarget else { return }
+        isDesktopFloatingHUDVisible = true
+        desktopHUDController.show(vm: self, displayID: target.displayIDForScreen, hideMainWindow: hideMainWindow)
+    }
+
+    func recenterDesktopFloatingHUD() {
+        desktopHUDController.recenterIfNeeded(displayID: desktopTarget?.displayIDForScreen)
+    }
+
+    func exitDesktopFloatingHUD(restoreMainWindow: Bool, openPicker: Bool = false) {
+        isDesktopFloatingHUDVisible = false
+        desktopHudFeedbackTask?.cancel()
+        desktopHudFeedback = nil
+        desktopHUDController.hide(restoreMainWindow: restoreMainWindow)
+        if openPicker {
+            openDesktopPicker()
+        }
+    }
+
+    func restoreMainWindowFromDockIfNeeded() {
+        if isDesktopFloatingHUDVisible && !isRecordingFlow {
+            exitDesktopFloatingHUD(restoreMainWindow: true)
+        } else {
+            desktopHUDController.restoreMainWindowIfHidden()
+        }
+    }
+
+    func showDesktopHudFeedback(_ message: String) {
+        desktopHudFeedbackTask?.cancel()
+        desktopHudFeedback = message
+        desktopHudFeedbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(2200))
+            guard let self, self.desktopHudFeedback == message else { return }
+            self.desktopHudFeedback = nil
+        }
+    }
+
+    private func desktopMaxWidth(for quality: RecordingQuality) -> Int {
+        switch quality {
+        case .web: return 1280
+        case .high: return 1920
+        case .ultra: return 2560
+        }
+    }
+
+    private func extractPaletteFromDesktopImage(_ cgImage: CGImage) {
+        guard !desktopHasExtractedPaletteForTarget else { return }
+        desktopHasExtractedPaletteForTarget = true
+        desktopEncodeQueue.async { [weak self] in
+            let palette = DesktopColorExtractor.extractPalette(from: cgImage, maxColors: 6)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.pagePrimaryColors = palette
+                self.hasExtractedPageColors = true
+            }
+        }
+    }
+
+    func startDesktopWindowPreview(for target: DesktopCaptureTarget? = nil) {
+        guard let target = target ?? desktopTarget, target.isWindow else { return }
+        let includeShadow = desktopIncludeWindowShadow
+        let streamRef = desktopStream
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await streamRef.start(
+                    target: target,
+                    maxWidth: 1600,
+                    fps: 15,
+                    showsCursor: true,
+                    includeWindowShadow: includeShadow,
+                    onFrame: { [weak self] cgImage, logicalSize in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.captureChannel == .desktop else { return }
+                            self.desktopLiveFrameImage = cgImage
+                            self.desktopPreviewImage = cgImage
+                            self.desktopPreviewLogicalSize = logicalSize
+                            self.extractPaletteFromDesktopImage(cgImage)
+                        }
+                    },
+                    onStopped: { [weak self] err in
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            self.isDesktopStreamActive = false
+                            if let err {
+                                self.errorMessage = "Preview da janela interrompido: \(err.localizedDescription)"
+                            }
+                        }
+                    }
+                )
+                self.isDesktopStreamActive = true
+            } catch DesktopCaptureError.permissionDenied {
+                self.desktopPermissionDenied = true
+                self.showDesktopPickerOverlay = true
+                self.isDesktopStreamActive = false
+            } catch {
+                self.errorMessage = error.localizedDescription
+                self.isDesktopStreamActive = false
+            }
+        }
+    }
+
+    func updateDesktopWindowPreviewSettings() {
+        guard isDesktopStreamActive, !isRecordingFlow, let target = desktopTarget, target.isWindow else { return }
+        let includeShadow = desktopIncludeWindowShadow
+        let streamRef = desktopStream
+        Task {
+            await streamRef.update(
+                maxWidth: 1600,
+                fps: 15,
+                showsCursor: true,
+                includeWindowShadow: includeShadow
+            )
+        }
+    }
+
+    private func startDesktopStillCapture() {
+        guard !isBusy, let target = desktopTarget else { return }
+        isBusy = true
+        errorMessage = nil
+        savedAllFeedback = false
+
+        let scaleValue = max(1, min(3, desktopScale))
+        let includeShadow = desktopIncludeWindowShadow
+        let opaqueBg = desktopOpaqueWindowBackground
+        let includeCursor = desktopShowSystemCursorInShot
+        let fromHUD = isDesktopFloatingHUDVisible
+        let rawUrl = "desktop://\(target.displayLabelForSession)"
+        let active = ensureActiveSession(forUrl: rawUrl)
+        let slug = target.sessionSlug
+        runCounter += 1
+        let runDir = active.folderURL
+            .appendingPathComponent("shots", isDirectory: true)
+            .appendingPathComponent(String(format: "run-%03d_%@", runCounter, slug), isDirectory: true)
+        let thumbsDir = runDir.appendingPathComponent(".thumbs", isDirectory: true)
+        let activeId = active.id
+        let presetId = target.isDisplay ? "display" : "window"
+        let logicalSize = target.logicalSize
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let cgImage = try await DesktopStillCapture.captureImage(
+                    target: target,
+                    scale: scaleValue,
+                    includeWindowShadow: includeShadow,
+                    opaqueWindowBackground: opaqueBg,
+                    includeCursor: includeCursor
+                )
+                self.extractPaletteFromDesktopImage(cgImage)
+
+                let shot = try await Task.detached(priority: .userInitiated) { () -> StudioShot in
+                    let fm = FileManager.default
+                    try fm.createDirectory(at: runDir, withIntermediateDirectories: true)
+                    try fm.createDirectory(at: thumbsDir, withIntermediateDirectories: true)
+
+                    guard let pngData = DesktopLiveStreamEngine.encodePNG(cgImage) else {
+                        throw DesktopCaptureError.captureFailed("Não foi possível codificar PNG.")
+                    }
+                    let baseName = FlowProjectStore.sanitizeFilename(target.displayLabelForSession, fallback: presetId)
+                    let fileURL = FlowProjectStore.uniqueURL(baseName: baseName, extension: "png", in: runDir)
+                    try pngData.write(to: fileURL, options: .atomic)
+
+                    let thumbURL = thumbsDir.appendingPathComponent(fileURL.deletingPathExtension().lastPathComponent + ".jpg")
+                    if let thumbData = DesktopLiveStreamEngine.encodeThumbnailJPEG(cgImage, maxWidth: 480) {
+                        try? thumbData.write(to: thumbURL, options: .atomic)
+                    }
+
+                    let finalThumbPath = fm.fileExists(atPath: thumbURL.path) ? thumbURL.path : fileURL.path
+                    return StudioShot(
+                        filename: fileURL.lastPathComponent,
+                        filePath: fileURL.path,
+                        thumbnailPath: finalThumbPath,
+                        mime: "image/png",
+                        presetId: presetId,
+                        theme: "desktop",
+                        scale: UInt8(scaleValue),
+                        cssWidth: UInt32(max(2, Int(logicalSize.width.rounded()))),
+                        cssHeight: UInt32(max(2, Int(logicalSize.height.rounded()))),
+                        pixelWidth: UInt32(cgImage.width),
+                        pixelHeight: UInt32(cgImage.height),
+                        bytesLen: UInt64(pngData.count),
+                        elapsedMs: 0
+                    )
+                }.value
+
+                self.registerTimelineShot(shot, inSessionId: activeId)
+                self.isBusy = false
+                if fromHUD {
+                    self.showDesktopHudFeedback("Print salvo na sessão")
+                } else {
+                    self.showFloatingCaptureStack = true
+                }
+            } catch DesktopCaptureError.permissionDenied {
+                self.isBusy = false
+                self.desktopPermissionDenied = true
+                if fromHUD {
+                    self.exitDesktopFloatingHUD(restoreMainWindow: true, openPicker: true)
+                } else {
+                    self.showDesktopPickerOverlay = true
+                }
+            } catch {
+                self.isBusy = false
+                self.errorMessage = error.localizedDescription
+                if fromHUD {
+                    self.showDesktopHudFeedback("Falha ao capturar")
+                }
+            }
+        }
+    }
+
+    private func startDesktopFlowRecording() {
+        guard let target = desktopTarget, !isRecordingFlow else { return }
+        showLibraryOverlay = false
+        showDesktopPickerOverlay = false
+        errorMessage = nil
+
+        recordingStartUptime = ProcessInfo.processInfo.systemUptime
+        recordingStartedAtDate = Date()
+        recordingElapsed = 0
+        recPageFrames.removeAll(keepingCapacity: true)
+        recCameraFrames.removeAll(keepingCapacity: true)
+        recCursorSamples.removeAll(keepingCapacity: true)
+        recClickEvents.removeAll(keepingCapacity: true)
+        recSteps.removeAll(keepingCapacity: true)
+        lastRecordedFrameTime = -1
+        lastRecordedCursorTime = -1
+        desktopLastEncodeUptime = -1
+        recordedStepsCount = 0
+        toolbarActionMode = .record
+        isRecordingFlow = true
+        micWarning = nil
+        micInputLevel = 0
+        isAudioRecordingActive = false
+        isRecordingMicMuted = false
+        cameraWarning = nil
+        desktopRecordingStartedFromHUD = isDesktopFloatingHUDVisible
+
+        // Mostra HUD flutuante (ocultando a janela principal apenas para tela inteira).
+        isDesktopFloatingHUDVisible = true
+        desktopHUDController.show(
+            vm: self,
+            displayID: target.displayIDForScreen,
+            hideMainWindow: target.isDisplay
+        )
+
+        if !selectedCameraId.isEmpty {
+            if cameraRecorder != nil {
+                isWebcamActive = true
+            } else {
+                startWebcamCapture(deviceId: selectedCameraId, forRecording: true)
+            }
+        } else {
+            isWebcamActive = false
+            liveWebcamImage = nil
+        }
+
+        if !selectedMicId.isEmpty {
+            let deviceId = selectedMicId
+            let audioURL = sessionDirectory.appendingPathComponent("flow-audio-\(UUID().uuidString).m4a")
+            Task { @MainActor [weak self] in
+                let granted = await FlowAudioRecorder.requestPermission()
+                guard let self, self.isRecordingFlow else { return }
+                guard granted else {
+                    self.micWarning = FlowAudioError.permissionDenied.localizedDescription
+                    return
+                }
+                let recorder = FlowAudioRecorder()
+                do {
+                    try recorder.start(deviceId: deviceId, outputURL: audioURL) { [weak self] level in
+                        Task { @MainActor [weak self] in
+                            self?.micInputLevel = level
+                        }
+                    }
+                    self.audioRecorder = recorder
+                    self.isAudioRecordingActive = true
+                } catch {
+                    self.micWarning = error.localizedDescription
+                }
+            }
+        }
+
+        let targetMaxW = desktopMaxWidth(for: recordingQuality)
+        let targetFps = recordingQuality.targetFps
+        let minInterval = recordingQuality.minFrameInterval
+        let maxFrames = recordingQuality.maxBufferedFrames
+        let jpegQuality = Int(recordingQuality.jpegQuality)
+        let showsCursor = !desktopHideSystemCursorInRecording
+        let includeShadow = desktopIncludeWindowShadow
+        let targetUrl = "desktop://\(target.displayLabelForSession)"
+        let streamRef = desktopStream
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await streamRef.start(
+                    target: target,
+                    maxWidth: targetMaxW,
+                    fps: targetFps,
+                    showsCursor: showsCursor,
+                    includeWindowShadow: includeShadow,
+                    onFrame: { [weak self] cgImage, logicalSize in
+                        guard let self else { return }
+                        let now = ProcessInfo.processInfo.systemUptime
+                        Task { @MainActor [weak self] in
+                            guard let self, self.isRecordingFlow else { return }
+                            self.desktopLiveFrameImage = cgImage
+                            self.desktopPreviewLogicalSize = logicalSize
+                            if target.isWindow {
+                                self.desktopPreviewImage = cgImage
+                            }
+                            self.extractPaletteFromDesktopImage(cgImage)
+                            guard now - self.desktopLastEncodeUptime >= minInterval,
+                                  self.recPageFrames.count < maxFrames else {
+                                return
+                            }
+                            self.desktopLastEncodeUptime = now
+                            let t = max(0, now - self.recordingStartUptime)
+                            self.desktopEncodeQueue.async { [weak self] in
+                                guard let jpeg = DesktopLiveStreamEngine.encodeJPEG(cgImage, quality: jpegQuality) else { return }
+                                Task { @MainActor [weak self] in
+                                    guard let self, self.isRecordingFlow else { return }
+                                    self.recPageFrames.append(
+                                        RecordedPageFrame(timestamp: t, jpegData: jpeg, cssSize: logicalSize)
+                                    )
+                                    self.lastRecordedFrameTime = t
+                                    if self.recSteps.isEmpty {
+                                        self.recSteps.append(
+                                            RecordedFlowStep(
+                                                id: UUID(),
+                                                title: "Início",
+                                                url: targetUrl,
+                                                timestamp: 0,
+                                                kind: .initial,
+                                                clickCssPoint: nil,
+                                                selector: nil,
+                                                jpegData: jpeg,
+                                                cssSize: logicalSize,
+                                                isIncluded: true
+                                            )
+                                        )
+                                        self.recordedStepsCount = self.recSteps.count
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onStopped: { [weak self] _ in
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            self.isDesktopStreamActive = false
+                            if self.isRecordingFlow {
+                                self.stopDesktopFlowRecording()
+                            }
+                        }
+                    }
+                )
+                self.isDesktopStreamActive = true
+            } catch DesktopCaptureError.permissionDenied {
+                self.stopDesktopFlowRecording()
+                self.desktopPermissionDenied = true
+                self.showDesktopPickerOverlay = true
+            } catch {
+                self.stopDesktopFlowRecording()
+                self.errorMessage = error.localizedDescription
+            }
+        }
+
+        // Polling de cursor e clique a 30 Hz sem exigir permissão de Acessibilidade / Input Monitoring.
+        desktopCursorTask?.cancel()
+        desktopCursorTask = Task { @MainActor [weak self] in
+            var tick = 0
+            var cachedFrame = DesktopLiveStreamEngine.liveCGFrame(for: target)
+            var prevPressed = false
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(33))
+                guard let self, self.isRecordingFlow else { return }
+                tick += 1
+                if tick % 5 == 0 {
+                    let refreshed = DesktopLiveStreamEngine.liveCGFrame(for: target)
+                    if refreshed.width >= 2 && refreshed.height >= 2 {
+                        cachedFrame = refreshed
+                    }
+                }
+                let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+                let appKitMouse = NSEvent.mouseLocation
+                let cgX = appKitMouse.x
+                let cgY = mainHeight - appKitMouse.y
+                let relX = cgX - cachedFrame.minX
+                let relY = cgY - cachedFrame.minY
+                let isInside = cachedFrame.width > 0 && cachedFrame.height > 0
+                    && relX >= 0 && relX <= cachedFrame.width
+                    && relY >= 0 && relY <= cachedFrame.height
+                let pressed = CGEventSource.buttonState(.combinedSessionState, button: .left)
+                let t = self.recordingTimestamp()
+                let pt = CGPoint(x: max(0, min(cachedFrame.width, relX)), y: max(0, min(cachedFrame.height, relY)))
+
+                self.recCursorSamples.append(
+                    RecordedCursorSample(
+                        timestamp: t,
+                        cssPoint: pt,
+                        isVisible: isInside,
+                        isPressed: pressed
+                    )
+                )
+
+                if !prevPressed && pressed && isInside {
+                    self.recClickEvents.append(RecordedClickEvent(timestamp: t, cssPoint: pt))
+                    if let cgImg = self.desktopLiveFrameImage {
+                        let stepIndex = self.recSteps.count + 1
+                        let size = self.desktopPreviewLogicalSize
+                        let quality = Int(self.recordingQuality.jpegQuality)
+                        self.desktopEncodeQueue.async { [weak self] in
+                            guard let jpeg = DesktopLiveStreamEngine.encodeJPEG(cgImg, quality: quality) else { return }
+                            Task { @MainActor [weak self] in
+                                guard let self, self.isRecordingFlow else { return }
+                                self.recSteps.append(
+                                    RecordedFlowStep(
+                                        id: UUID(),
+                                        title: "Clique \(stepIndex)",
+                                        url: targetUrl,
+                                        timestamp: t,
+                                        kind: .click,
+                                        clickCssPoint: pt,
+                                        selector: nil,
+                                        jpegData: jpeg,
+                                        cssSize: size,
+                                        isIncluded: true
+                                    )
+                                )
+                                self.recordedStepsCount = self.recSteps.count
+                            }
+                        }
+                    }
+                }
+                prevPressed = pressed
+            }
+        }
+
+        recordingTimerTask?.cancel()
+        recordingTimerTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard let self, self.isRecordingFlow else { return }
+                self.recordingElapsed = self.recordingTimestamp()
+            }
+        }
+    }
+
+    private func stopDesktopFlowRecording() {
+        guard isRecordingFlow else { return }
+        recordingTimerTask?.cancel()
+        recordingTimerTask = nil
+        desktopCursorTask?.cancel()
+        desktopCursorTask = nil
+
+        let duration = max(0.3, recordingTimestamp())
+        isRecordingFlow = false
+        isAudioRecordingActive = false
+        isRecordingMicMuted = false
+        isWebcamActive = false
+        liveWebcamImage = nil
+        micInputLevel = 0
+        recordingElapsed = duration
+
+        if let cam = cameraRecorder {
+            cam.stop()
+            cameraRecorder = nil
+        }
+
+        isDesktopFloatingHUDVisible = false
+        desktopHudFeedbackTask?.cancel()
+        desktopHudFeedback = nil
+        desktopHUDController.hide(restoreMainWindow: true)
+
+        let streamRef = desktopStream
+        isDesktopStreamActive = false
+        Task {
+            await streamRef.stop()
+        }
+
+        let startedAt = recordingStartedAtDate
+        let logicalSize = desktopPreviewLogicalSize
+        let label = desktopTarget?.displayLabelForSession ?? "Tela"
+        let baseUrl = "desktop://\(label)"
+        let presetId = (desktopTarget?.isDisplay ?? true) ? "display" : "window"
+        let colors = pagePrimaryColors
+        let frames = recPageFrames
+        let camFrames = recCameraFrames
+        let cursors = recCursorSamples
+        let clicks = recClickEvents
+        let steps = recSteps
+        let recorder = audioRecorder
+        audioRecorder = nil
+
+        let takeId = UUID()
+        let takeName = defaultTakeName(for: baseUrl)
+
+        let finalize: @MainActor (URL?) -> Void = { [weak self] savedAudioURL in
+            guard let self else { return }
+            let session = RecordedFlowSession(
+                id: takeId,
+                name: takeName,
+                projectFolderURL: nil,
+                startedAt: startedAt,
+                duration: duration,
+                cssSize: logicalSize,
+                baseUrl: baseUrl,
+                theme: "desktop",
+                presetId: presetId,
+                pageColors: colors,
+                audioURL: savedAudioURL,
+                transcript: [],
+                pageFrames: frames,
+                cameraFrames: camFrames,
+                cursorSamples: cursors,
+                clickEvents: clicks,
+                steps: steps
+            )
+            self.lastRecordedFlow = session
+            if !frames.isEmpty {
+                self.showFlowReviewSheet = true
+                self.autoSaveNewRecording(session)
+            }
+        }
+
+        if let recorder {
+            Task { @MainActor in
+                let savedAudioURL = await recorder.stop()
+                finalize(savedAudioURL)
+            }
+        } else {
+            finalize(nil)
+        }
+    }
+
     func cleanupSessionFiles() {
+        desktopCursorTask?.cancel()
+        desktopCursorTask = nil
+        desktopHUDController.hide(restoreMainWindow: false)
+        Task {
+            await desktopStream.stop()
+        }
         engine.liveClose()
         try? FileManager.default.removeItem(at: sessionDirectory)
     }
@@ -2248,11 +3824,24 @@ final class StudioViewModel {
     }
 
     func copyShotToClipboard(_ shot: StudioShot) {
-        guard let image = NSImage(contentsOfFile: shot.filePath) else { return }
         let pb = NSPasteboard.general
+        let item = NSPasteboardItem()
+        let fileURL = shot.fileURL
+        item.setData(fileURL.dataRepresentation, forType: .fileURL)
+
+        if shot.filePath.lowercased().hasSuffix(".png"),
+           let rawPng = try? Data(contentsOf: fileURL) {
+            item.setData(rawPng, forType: .png)
+        } else if let image = NSImage(contentsOfFile: shot.filePath),
+                  let tiff = image.tiffRepresentation,
+                  let rep = NSBitmapImageRep(data: tiff),
+                  let pngData = rep.representation(using: .png, properties: [:]) {
+            item.setData(pngData, forType: .png)
+        }
+
         pb.clearContents()
-        pb.writeObjects([image])
-        statusText = "Copiado para a Área de Transferência"
+        pb.writeObjects([item])
+        showClipboardFeedback("Imagem copiada para colar")
     }
 
     func revealInFinder(_ shot: StudioShot) {
