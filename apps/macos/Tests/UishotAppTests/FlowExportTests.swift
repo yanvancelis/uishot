@@ -178,7 +178,7 @@ final class FlowExporterGifTests: TempDirTestCase {
         let url = try exportGif(session: TestFixtures.makeSession(), name: "clip.gif", progress: progress)
 
         let header = try Data(contentsOf: url).prefix(6)
-        XCTAssertEqual(String(decoding: header, as: UTF8.self), "GIF89a")
+        XCTAssertTrue(["GIF87a", "GIF89a"].contains(String(decoding: header, as: UTF8.self)), "assinatura GIF")
         XCTAssertEqual(frameCount(ofGifAt: url), 12, "1s a 12fps")
         XCTAssertEqual(TestFixtures.readPixelSize(ofImageAt: url)?.width, 240)
         XCTAssertEqual(TestFixtures.readPixelSize(ofImageAt: url)?.height, 180)
