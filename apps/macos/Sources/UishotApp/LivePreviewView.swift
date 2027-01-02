@@ -23,30 +23,66 @@ struct LivePreviewView: View {
                     DesktopPreviewStageView(vm: vm)
                 } else if let image = vm.previewImage {
                     let isWindowMode = vm.previewPresetId == "window"
-                    LiveCanvasView(
-                        image: image,
-                        cssSize: vm.previewCssSize,
-                        fillBounds: isWindowMode,
-                        pointerConfig: vm.pointerConfig,
-                        webcamConfig: vm.webcamConfig,
-                        webcamImage: (vm.isRecordingFlow && vm.isWebcamActive) ? vm.liveWebcamImage : nil,
-                        isRecordingFlow: vm.isRecordingFlow,
-                        onMouse: { type, x, y, btn, count in
-                            vm.engine.liveMouse(eventType: type, x: x, y: y, button: btn, clickCount: count)
-                        },
-                        onWheel: { x, y, dx, dy in
-                            vm.engine.liveWheel(x: x, y: y, dx: dx, dy: dy)
-                        },
-                        onKey: { type, text, key in
-                            vm.engine.liveKey(eventType: type, text: text, key: key)
-                        },
-                        onCursorSample: { pt, visible, pressed in
-                            vm.recordCursorSample(cssPoint: pt, isVisible: visible, isPressed: pressed)
-                        },
-                        onRecordedClick: { pt in
-                            vm.recordFlowClick(cssPoint: pt)
+                    GeometryReader { canvasGeo in
+                        let displayedRect: CGRect = {
+                            if isWindowMode {
+                                return CGRect(origin: .zero, size: canvasGeo.size)
+                            }
+                            let css = vm.previewCssSize
+                            guard css.width > 0, css.height > 0, canvasGeo.size.width > 0, canvasGeo.size.height > 0 else {
+                                return CGRect(origin: .zero, size: canvasGeo.size)
+                            }
+                            let fit = min(canvasGeo.size.width / css.width, canvasGeo.size.height / css.height)
+                            let w = css.width * fit
+                            let h = css.height * fit
+                            return CGRect(
+                                x: (canvasGeo.size.width - w) / 2,
+                                y: (canvasGeo.size.height - h) / 2,
+                                width: w,
+                                height: h
+                            )
+                        }()
+
+                        ZStack {
+                            LiveCanvasView(
+                                image: image,
+                                cssSize: vm.previewCssSize,
+                                fillBounds: isWindowMode,
+                                pointerConfig: vm.pointerConfig,
+                                webcamConfig: vm.webcamConfig,
+                                webcamImage: (vm.isRecordingFlow && vm.isWebcamActive) ? vm.liveWebcamImage : nil,
+                                isRecordingFlow: vm.isRecordingFlow,
+                                onMouse: { type, x, y, btn, count in
+                                    vm.engine.liveMouse(eventType: type, x: x, y: y, button: btn, clickCount: count)
+                                },
+                                onWheel: { x, y, dx, dy in
+                                    vm.engine.liveWheel(x: x, y: y, dx: dx, dy: dy)
+                                },
+                                onKey: { type, text, key in
+                                    vm.engine.liveKey(eventType: type, text: text, key: key)
+                                },
+                                onCursorSample: { pt, visible, pressed in
+                                    vm.recordCursorSample(cssPoint: pt, isVisible: visible, isPressed: pressed)
+                                },
+                                onRecordedClick: { pt in
+                                    vm.recordFlowClick(cssPoint: pt)
+                                }
+                            )
+
+                            if vm.isRegionSelectionMode && !vm.isRecordingFlow {
+                                RegionSelectionOverlayView(
+                                    contentRect: displayedRect,
+                                    logicalSize: vm.previewCssSize,
+                                    scaleFactor: CGFloat(max(1, Int(vm.scale))),
+                                    selection: $vm.regionSelectionRect,
+                                    isCapturing: vm.isBusy || vm.isCountdownActive,
+                                    onCapture: { vm.captureSelectedRegion(copyToClipboard: false) },
+                                    onCopy: { vm.captureSelectedRegion(copyToClipboard: true) },
+                                    onCancel: { vm.clearRegionSelection() }
+                                )
+                            }
                         }
-                    )
+                    }
                     .padding(.top, isWindowMode ? windowTopInset : 18)
                     .padding(.horizontal, isWindowMode ? windowHorizontalInset : 22)
                     .padding(.bottom, isWindowMode ? 0 : 18)
@@ -201,6 +237,19 @@ struct LivePreviewView: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .overlay(alignment: .top) {
+                if let remaining = vm.captureCountdownRemaining, !vm.isDesktopFloatingHUDVisible {
+                    CaptureCountdownOverlayView(
+                        remaining: remaining,
+                        total: vm.captureCountdownTotal,
+                        isRecording: vm.captureCountdownIsRecording,
+                        onCancel: { vm.cancelCaptureCountdown() }
+                    )
+                    .padding(.top, 18)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(.spring(response: 0.25, dampingFraction: 0.86), value: vm.captureCountdownRemaining)
             .onAppear {
                 vm.updateWindowCanvasSize(available)
             }
@@ -216,6 +265,88 @@ struct LivePreviewView: View {
     }
 }
 
+private struct CaptureCountdownOverlayView: View {
+    let remaining: Int
+    let total: Int
+    let isRecording: Bool
+    let onCancel: () -> Void
+
+    @State private var keyMonitor: Any?
+
+    private var progress: CGFloat {
+        guard total > 0 else { return 0 }
+        return min(1, max(0, CGFloat(remaining) / CGFloat(total)))
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .stroke(Color.primary.opacity(0.14), lineWidth: 2.5)
+                    .frame(width: 28, height: 28)
+
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(
+                        Color.uishotBrand,
+                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                    )
+                    .frame(width: 28, height: 28)
+                    .rotationEffect(.degrees(-90))
+                    .animation(.easeOut(duration: 0.25), value: remaining)
+
+                Text("\(remaining)")
+                    .font(.system(size: 13, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.primary)
+            }
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(isRecording ? "Gravando em \(remaining)s" : "Capturando em \(remaining)s")
+                    .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.primary)
+                Text("Pressione Esc para cancelar")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+
+            Button(action: onCancel) {
+                Text("Cancelar")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: 26)
+                    .background(Capsule(style: .continuous).fill(Color.red))
+            }
+            .buttonStyle(.plain)
+            .help("Cancelar contagem regressiva (Esc)")
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: Capsule(style: .continuous))
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.85)
+        )
+        .shadow(color: .black.opacity(0.22), radius: 16, y: 6)
+        .onAppear {
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                if event.keyCode == 53 {
+                    onCancel()
+                    return nil
+                }
+                return event
+            }
+        }
+        .onDisappear {
+            if let monitor = keyMonitor {
+                NSEvent.removeMonitor(monitor)
+                keyMonitor = nil
+            }
+        }
+    }
+}
+
 private struct DesktopPreviewStageView: View {
     @Bindable var vm: StudioViewModel
 
@@ -223,17 +354,47 @@ private struct DesktopPreviewStageView: View {
         ZStack {
             if let image = vm.desktopPreviewImage {
                 GeometryReader { geo in
-                    Image(decorative: image, scale: 1.0)
-                        .resizable()
-                        .scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-                        )
-                        .shadow(color: .black.opacity(0.24), radius: 18, y: 6)
-                        .frame(maxWidth: max(200, geo.size.width - 44), maxHeight: max(160, geo.size.height - 36))
-                        .frame(width: geo.size.width, height: geo.size.height)
+                    let maxW = max(200, geo.size.width - 44)
+                    let maxH = max(160, geo.size.height - 36)
+                    let imgW = CGFloat(max(1, image.width))
+                    let imgH = CGFloat(max(1, image.height))
+                    let fit = min(maxW / imgW, maxH / imgH)
+                    let drawW = imgW * fit
+                    let drawH = imgH * fit
+                    let displayedRect = CGRect(
+                        x: (geo.size.width - drawW) / 2,
+                        y: (geo.size.height - drawH) / 2,
+                        width: drawW,
+                        height: drawH
+                    )
+
+                    ZStack {
+                        Image(decorative: image, scale: 1.0)
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                            )
+                            .shadow(color: .black.opacity(0.24), radius: 18, y: 6)
+                            .frame(width: drawW, height: drawH)
+                            .position(x: displayedRect.midX, y: displayedRect.midY)
+
+                        if vm.isRegionSelectionMode && !vm.isRecordingFlow {
+                            RegionSelectionOverlayView(
+                                contentRect: displayedRect,
+                                logicalSize: vm.desktopPreviewLogicalSize,
+                                scaleFactor: CGFloat(max(1, vm.desktopScale)),
+                                selection: $vm.regionSelectionRect,
+                                isCapturing: vm.isBusy || vm.isCountdownActive,
+                                onCapture: { vm.captureSelectedRegion(copyToClipboard: false) },
+                                onCopy: { vm.captureSelectedRegion(copyToClipboard: true) },
+                                onCancel: { vm.clearRegionSelection() }
+                            )
+                        }
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
                 }
             } else if let target = vm.desktopTarget {
                 VStack(spacing: 16) {

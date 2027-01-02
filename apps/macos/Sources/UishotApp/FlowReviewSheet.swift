@@ -107,7 +107,7 @@ struct FlowEditorLeadingToolbarView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(Color.uishotInk)
                     .frame(width: 36, height: 36)
                     .modifier(FlowGlassCircleModifier())
                     .contentShape(Circle())
@@ -120,24 +120,23 @@ struct FlowEditorLeadingToolbarView: View {
                     TextField("Nome da sessão", text: $header.sessionNameDraft)
                         .textFieldStyle(.plain)
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.uishotInk)
                         .frame(minWidth: 90, maxWidth: 190, alignment: .leading)
                         .onSubmit {
                             header.onCommitName?()
                         }
                     Image(systemName: "pencil")
                         .font(.system(size: 10))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .foregroundStyle(Color.uishotInkMuted)
                 }
                 if !header.subtitleText.isEmpty {
                     Text(header.subtitleText)
                         .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(Color.uishotInkSecondary)
                         .lineLimit(1)
                 }
             }
         }
-        .environment(\.colorScheme, .dark)
         .opacity(header.isHeaderVisible ? 1 : 0)
         .animation(.easeOut(duration: 0.26), value: header.isHeaderVisible)
     }
@@ -149,7 +148,6 @@ struct FlowEditorCenterToolbarView: View {
     var body: some View {
         FlowIslandTabControl(selection: $header.selectedTab)
             .fixedSize()
-            .environment(\.colorScheme, .dark)
             .opacity(header.isHeaderVisible ? 1 : 0)
             .animation(.easeOut(duration: 0.26), value: header.isHeaderVisible)
     }
@@ -203,7 +201,7 @@ struct FlowEditorTrailingToolbarView: View {
                     }
                     Text(activeProgressLabel)
                         .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.88))
+                        .foregroundStyle(Color.uishotInk)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 12)
@@ -268,7 +266,7 @@ struct FlowEditorTrailingToolbarView: View {
                                 .font(.system(size: 12, weight: .medium))
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(.white.opacity(0.92))
+                        .foregroundStyle(Color.uishotInk)
                         .padding(.horizontal, 12)
                         .frame(height: 36)
                         .modifier(FlowGlassCapsuleModifier(isInteractive: true))
@@ -316,32 +314,33 @@ struct FlowEditorTrailingToolbarView: View {
                                 .font(.system(size: 9, weight: .semibold))
                                 .opacity(0.82)
                         }
-                        .foregroundStyle(.white.opacity(header.canCopyMedia ? 1.0 : 0.65))
+                        .foregroundStyle(header.canCopyMedia ? Color.white : Color.primary.opacity(0.42))
                         .padding(.horizontal, 13)
                         .frame(height: 36)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(Color.uishotBrand.opacity(header.canCopyMedia ? 1.0 : 0.45))
+                                .fill(header.canCopyMedia ? Color.uishotBrand : Color.primary.opacity(0.08))
                         )
                         .overlay(
                             Capsule(style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.75)
+                                .strokeBorder(
+                                    header.canCopyMedia ? Color.white.opacity(0.24) : Color.primary.opacity(0.10),
+                                    lineWidth: 0.75
+                                )
                         )
                         .shadow(color: header.canCopyMedia ? .black.opacity(0.22) : .clear, radius: 4, y: 1)
                         .contentShape(Capsule())
                     }
-                    .tint(.white)
+                    .tint(Color.uishotInk)
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .disabled(!header.canCopyMedia)
-                    .opacity(header.canCopyMedia ? 1.0 : 0.5)
                     .help("Exportação rápida em MP4 ou GIF")
                 }
             }
         }
         .background(MacSharePickerAnchor(items: $header.shareItems))
-        .environment(\.colorScheme, .dark)
         .opacity(header.isHeaderVisible ? 1 : 0)
         .animation(.easeOut(duration: 0.26), value: header.isHeaderVisible)
     }
@@ -926,7 +925,6 @@ struct FlowReviewSheet: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: cutFeedbackText ?? mediaCopyFeedback)
-        .environment(\.colorScheme, .dark)
         .tint(.uishotBrand)
     }
 
@@ -1195,24 +1193,24 @@ struct FlowReviewSheet: View {
                 HStack(spacing: 4) {
                     Text(FlowExporter.formatTimecode(playhead))
                         .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.uishotInk)
                     Text("/")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.35))
+                        .foregroundStyle(Color.uishotInkMuted)
                     Text(FlowExporter.formatTimecode(fullDuration))
                         .font(.system(size: 11.5).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(Color.uishotInkSecondary)
                 }
 
                 if hasTimelineEdits {
                     HStack(spacing: 5) {
                         Text("\(String(format: "%.1fs", activeEditedDuration))")
                             .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.uishotInk)
                         if abs(playbackSpeed - 1.0) > 0.01 {
                             Text(formatSpeedLabel(playbackSpeed))
                                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(.white.opacity(0.85))
+                                .foregroundStyle(Color.uishotInk)
                         }
                         Button {
                             resetAllTimelineEdits()
@@ -1234,9 +1232,9 @@ struct FlowReviewSheet: View {
                     Button(action: undoTimelineEdit) {
                         Image(systemName: "arrow.uturn.backward")
                             .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(undoStack.isEmpty ? .white.opacity(0.25) : .white.opacity(0.82))
+                            .foregroundStyle(undoStack.isEmpty ? Color.uishotInkMuted : Color.uishotInk)
                             .frame(width: 24, height: 24)
-                            .background(Circle().fill(Color.white.opacity(undoStack.isEmpty ? 0.03 : 0.09)))
+                            .background(Circle().fill(undoStack.isEmpty ? Color.uishotCardFill : Color.uishotSubtleFill))
                     }
                     .buttonStyle(.plain)
                     .disabled(undoStack.isEmpty)
@@ -1245,9 +1243,9 @@ struct FlowReviewSheet: View {
                     Button(action: redoTimelineEdit) {
                         Image(systemName: "arrow.uturn.forward")
                             .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(redoStack.isEmpty ? .white.opacity(0.25) : .white.opacity(0.82))
+                            .foregroundStyle(redoStack.isEmpty ? Color.uishotInkMuted : Color.uishotInk)
                             .frame(width: 24, height: 24)
-                            .background(Circle().fill(Color.white.opacity(redoStack.isEmpty ? 0.03 : 0.09)))
+                            .background(Circle().fill(redoStack.isEmpty ? Color.uishotCardFill : Color.uishotSubtleFill))
                     }
                     .buttonStyle(.plain)
                     .disabled(redoStack.isEmpty)
@@ -1267,7 +1265,7 @@ struct FlowReviewSheet: View {
                 } label: {
                     Image(systemName: "backward.end.fill")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.82))
+                        .foregroundStyle(Color.uishotInk)
                         .frame(width: 26, height: 26)
                         .contentShape(Circle())
                 }
@@ -1279,7 +1277,7 @@ struct FlowReviewSheet: View {
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.82))
+                        .foregroundStyle(Color.uishotInk)
                         .frame(width: 24, height: 24)
                         .contentShape(Circle())
                 }
@@ -1289,7 +1287,7 @@ struct FlowReviewSheet: View {
                 Button(action: togglePlayPause) {
                     Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.uishotInk)
                         .frame(width: 34, height: 34)
                         .modifier(FlowGlassCircleModifier())
                         .contentShape(Circle())
@@ -1302,7 +1300,7 @@ struct FlowReviewSheet: View {
                 } label: {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.82))
+                        .foregroundStyle(Color.uishotInk)
                         .frame(width: 24, height: 24)
                         .contentShape(Circle())
                 }
@@ -1316,7 +1314,7 @@ struct FlowReviewSheet: View {
                 } label: {
                     Image(systemName: "forward.end.fill")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.82))
+                        .foregroundStyle(Color.uishotInk)
                         .frame(width: 26, height: 26)
                         .contentShape(Circle())
                 }
@@ -1328,7 +1326,7 @@ struct FlowReviewSheet: View {
                 } label: {
                     Image(systemName: "repeat")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(loopPlayback ? Color.uishotBrand : .white.opacity(0.55))
+                        .foregroundStyle(loopPlayback ? Color.uishotAccent : Color.uishotInkSecondary)
                         .frame(width: 26, height: 26)
                         .background(Circle().fill(loopPlayback ? Color.uishotBrand.opacity(0.18) : Color.clear))
                         .contentShape(Circle())
@@ -1348,11 +1346,11 @@ struct FlowReviewSheet: View {
             Button(action: splitAtPlayhead) {
                 Label("Dividir", systemImage: "scissors")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.90))
+                    .foregroundStyle(Color.uishotInk)
                     .padding(.horizontal, 8)
                     .frame(height: 26)
-                    .background(Capsule(style: .continuous).fill(Color.white.opacity(0.10)))
-                    .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
+                    .background(Capsule(style: .continuous).fill(Color.uishotSubtleFill))
+                    .overlay(Capsule(style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
             }
             .buttonStyle(.plain)
             .help("Dividir trecho no ponto atual (B)")
@@ -1383,10 +1381,10 @@ struct FlowReviewSheet: View {
             Button(action: markTrimIn) {
                 Image(systemName: "arrow.right.to.line")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.90))
+                    .foregroundStyle(Color.uishotInk)
                     .frame(width: 28, height: 26)
-                    .background(Capsule(style: .continuous).fill(Color.white.opacity(0.10)))
-                    .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
+                    .background(Capsule(style: .continuous).fill(Color.uishotSubtleFill))
+                    .overlay(Capsule(style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
             }
             .buttonStyle(.plain)
             .help("Marcar início do corte (I)")
@@ -1394,10 +1392,10 @@ struct FlowReviewSheet: View {
             Button(action: markTrimOut) {
                 Image(systemName: "arrow.left.to.line")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.90))
+                    .foregroundStyle(Color.uishotInk)
                     .frame(width: 28, height: 26)
-                    .background(Capsule(style: .continuous).fill(Color.white.opacity(0.10)))
-                    .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
+                    .background(Capsule(style: .continuous).fill(Color.uishotSubtleFill))
+                    .overlay(Capsule(style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
             }
             .buttonStyle(.plain)
             .help("Marcar fim do corte (O)")
@@ -1418,19 +1416,19 @@ struct FlowReviewSheet: View {
             } label: {
                 Text(formatSpeedLabel(playbackSpeed))
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(abs(playbackSpeed - 1.0) > 0.01 ? .white : .white.opacity(0.90))
+                    .foregroundStyle(abs(playbackSpeed - 1.0) > 0.01 ? Color.white : Color.uishotInk)
                     .padding(.horizontal, 8)
                     .frame(height: 26)
                     .background(
                         Capsule(style: .continuous)
-                            .fill(abs(playbackSpeed - 1.0) > 0.01 ? Color.uishotBrand.opacity(0.75) : Color.white.opacity(0.10))
+                            .fill(abs(playbackSpeed - 1.0) > 0.01 ? Color.uishotBrand.opacity(0.75) : Color.uishotSubtleFill)
                     )
                     .overlay(
                         Capsule(style: .continuous)
-                            .strokeBorder(abs(playbackSpeed - 1.0) > 0.01 ? Color.uishotBrand : Color.white.opacity(0.14), lineWidth: 0.75)
+                            .strokeBorder(abs(playbackSpeed - 1.0) > 0.01 ? Color.uishotBrand : Color.uishotBorder, lineWidth: 0.75)
                     )
             }
-            .tint(.white)
+            .tint(Color.uishotInk)
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
@@ -1439,10 +1437,10 @@ struct FlowReviewSheet: View {
             Button(action: addMarkerAtPlayhead) {
                 Image(systemName: "bookmark")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.90))
+                    .foregroundStyle(Color.uishotInk)
                     .frame(width: 28, height: 26)
-                    .background(Capsule(style: .continuous).fill(Color.white.opacity(0.10)))
-                    .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
+                    .background(Capsule(style: .continuous).fill(Color.uishotSubtleFill))
+                    .overlay(Capsule(style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
             }
             .buttonStyle(.plain)
             .help("Adicionar marcador no ponto atual (M)")
@@ -1450,10 +1448,10 @@ struct FlowReviewSheet: View {
             Button(action: captureCurrentFramePrint) {
                 Image(systemName: "camera")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(Color.uishotInk)
                     .frame(width: 28, height: 26)
-                    .background(Capsule(style: .continuous).fill(Color.white.opacity(0.12)))
-                    .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75))
+                    .background(Capsule(style: .continuous).fill(Color.uishotSubtleFill))
+                    .overlay(Capsule(style: .continuous).strokeBorder(Color.uishotBorderStrong, lineWidth: 0.75))
             }
             .buttonStyle(.plain)
             .help("Salvar print PNG deste frame na sessão (P)")
@@ -1463,10 +1461,10 @@ struct FlowReviewSheet: View {
             } label: {
                 Image(systemName: "keyboard")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.84))
+                    .foregroundStyle(Color.uishotInk)
                     .frame(width: 28, height: 26)
-                    .background(Capsule(style: .continuous).fill(Color.white.opacity(0.08)))
-                    .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
+                    .background(Capsule(style: .continuous).fill(Color.uishotSubtleFill))
+                    .overlay(Capsule(style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
             }
             .buttonStyle(.plain)
             .help("Ver atalhos de teclado (?)")
@@ -1481,7 +1479,7 @@ struct FlowReviewSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Atalhos da timeline")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.uishotInk)
 
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -1506,21 +1504,20 @@ struct FlowReviewSheet: View {
         }
         .padding(14)
         .background(Color.black.opacity(0.92))
-        .environment(\.colorScheme, .dark)
     }
 
     private func shortcutRow(_ key: String, _ desc: String) -> some View {
         HStack(spacing: 8) {
             Text(key)
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(Color.uishotInk)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.14)))
+                .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.uishotSubtleFill))
                 .frame(minWidth: 74, alignment: .center)
             Text(desc)
                 .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.72))
+                .foregroundStyle(Color.uishotInkSecondary)
         }
     }
 
@@ -1906,7 +1903,7 @@ struct FlowReviewSheet: View {
         HStack(spacing: 5) {
             Text(segments.count > 1 ? "Trecho \(segIdx + 1)" : "Vídeo")
                 .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.68))
+                .foregroundStyle(Color.uishotInkSecondary)
                 .padding(.horizontal, 8)
 
             viewerToolButton(
@@ -1954,9 +1951,9 @@ struct FlowReviewSheet: View {
                 } label: {
                     Image(systemName: "arrow.counterclockwise")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.76))
+                        .foregroundStyle(Color.uishotInkSecondary)
                         .frame(width: 24, height: 24)
-                        .background(Circle().fill(Color.white.opacity(0.10)))
+                        .background(Circle().fill(Color.uishotSubtleFill))
                 }
                 .buttonStyle(.plain)
                 .help("Restaurar recorte, zoom e legenda deste trecho")
@@ -1967,7 +1964,7 @@ struct FlowReviewSheet: View {
         .background(
             Capsule(style: .continuous)
                 .fill(Color.black.opacity(0.72))
-                .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75))
+                .overlay(Capsule(style: .continuous).strokeBorder(Color.uishotBorderStrong, lineWidth: 0.75))
         )
         .shadow(color: .black.opacity(0.32), radius: 10, y: 4)
     }
@@ -1987,12 +1984,12 @@ struct FlowReviewSheet: View {
                     .font(.system(size: 11, weight: isActive || hasEdit ? .semibold : .medium).monospacedDigit())
                     .lineLimit(1)
             }
-            .foregroundStyle(.white.opacity(isActive ? 1.0 : (hasEdit ? 0.96 : 0.80)))
+            .foregroundStyle(isActive ? Color.white : (hasEdit ? Color.uishotAccent : Color.uishotInk))
             .padding(.horizontal, 9)
             .frame(height: 24)
             .background(
                 Capsule(style: .continuous)
-                    .fill(isActive ? Color.uishotBrand : (hasEdit ? Color.uishotBrand.opacity(0.28) : Color.white.opacity(0.08)))
+                    .fill(isActive ? Color.uishotBrand : (hasEdit ? Color.uishotBrand.opacity(0.28) : Color.uishotSubtleFill))
             )
             .overlay(
                 Capsule(style: .continuous)
@@ -2005,7 +2002,7 @@ struct FlowReviewSheet: View {
     private var cutViewerSlot: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color.black.opacity(0.22))
+                .fill(Color.uishotSubtleFill)
 
             if let session = flowSession, !session.pageFrames.isEmpty {
                 GeometryReader { geo in
@@ -2124,13 +2121,13 @@ struct FlowReviewSheet: View {
                 VStack(spacing: 10) {
                     Image(systemName: "film")
                         .font(.system(size: 32, weight: .light))
-                        .foregroundStyle(.white.opacity(0.42))
+                        .foregroundStyle(Color.uishotInkMuted)
                     Text("Sem quadros suficientes")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(Color.uishotInk)
                     Text("Grave um fluxo para editar cortes, áudio e webcam.")
                         .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.50))
+                        .foregroundStyle(Color.uishotInkSecondary)
                 }
                 .padding(20)
             }
@@ -2138,7 +2135,7 @@ struct FlowReviewSheet: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75)
+                .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
         )
     }
 
@@ -2148,7 +2145,7 @@ struct FlowReviewSheet: View {
                 .frame(width: 72)
 
             Rectangle()
-                .fill(Color.white.opacity(0.10))
+                .fill(Color.uishotSubtleFill)
                 .frame(width: 0.75)
 
             ScrollView {
@@ -2171,7 +2168,7 @@ struct FlowReviewSheet: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color.black.opacity(0.24))
+                .fill(Color.uishotPanelFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .fill(.ultraThinMaterial)
@@ -2181,7 +2178,7 @@ struct FlowReviewSheet: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
         )
         .shadow(color: .black.opacity(0.26), radius: 18, y: 6)
     }
@@ -2216,7 +2213,7 @@ struct FlowReviewSheet: View {
                                 .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(.white.opacity(isSelected ? 1.0 : 0.68))
+                        .foregroundStyle(isSelected ? .white : Color.uishotInkSecondary)
                         .frame(width: 56, height: 52)
                         .background {
                             if isSelected {
@@ -2229,7 +2226,7 @@ struct FlowReviewSheet: View {
                                     .matchedGeometryEffect(id: "cutCategoryActive", in: cutCategoryNamespace)
                             } else {
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Color.white.opacity(0.04))
+                                    .fill(Color.uishotCardFill)
                             }
                         }
 
@@ -2256,7 +2253,7 @@ struct FlowReviewSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Apontador do mouse")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.90))
+                .foregroundStyle(Color.uishotInk)
 
             PointerStylePreviewBox(config: vm.pointerConfig)
                 .frame(height: 84)
@@ -2276,12 +2273,12 @@ struct FlowReviewSheet: View {
                             Text(style.shortLabel)
                                 .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
                         }
-                        .foregroundStyle(.white.opacity(isSelected ? 1.0 : 0.80))
+                        .foregroundStyle(isSelected ? .white : Color.uishotInkSecondary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
                         .background(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(isSelected ? Color.uishotBrand : Color.white.opacity(0.08))
+                                .fill(isSelected ? Color.uishotBrand : Color.uishotSubtleFill)
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -2303,7 +2300,7 @@ struct FlowReviewSheet: View {
                     HStack {
                         Text(vm.hasExtractedPageColors ? "Cores da página (HEX)" : "Cor (HEX)")
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.68))
+                            .foregroundStyle(Color.uishotInkSecondary)
                         Spacer()
                         if vm.isLiveActive {
                             Button {
@@ -2311,9 +2308,9 @@ struct FlowReviewSheet: View {
                             } label: {
                                 Image(systemName: "eyedropper")
                                     .font(.system(size: 10.5))
-                                    .foregroundStyle(.white.opacity(0.70))
+                                    .foregroundStyle(Color.uishotInkSecondary)
                                     .frame(width: 24, height: 24)
-                                    .background(Circle().fill(Color.white.opacity(0.08)))
+                                    .background(Circle().fill(Color.uishotSubtleFill))
                             }
                             .buttonStyle(.plain)
                             .help("Recapturar cores primárias da página")
@@ -2354,11 +2351,11 @@ struct FlowReviewSheet: View {
                         TextField("#FF6543", text: $hexDraft)
                             .textFieldStyle(.plain)
                             .font(.system(size: 12))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.uishotInk)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.08)))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.uishotSubtleFill))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
                             .onChange(of: hexDraft) { _, newValue in
                                 if let normalized = PointerColorUtils.normalizeHex(newValue) {
                                     vm.pointerConfig.hexColor = normalized
@@ -2394,20 +2391,20 @@ struct FlowReviewSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Texto da etiqueta")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.68))
+                        .foregroundStyle(Color.uishotInkSecondary)
 
                     TextField("uishot, Bot, Demo ou vazio", text: $vm.pointerConfig.badgeText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.uishotInk)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.08)))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.uishotSubtleFill))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
 
                     Text("Deixe vazio para exibir apenas a seta.")
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.white.opacity(0.50))
+                        .foregroundStyle(Color.uishotInkSecondary)
                 }
             }
 
@@ -2417,7 +2414,7 @@ struct FlowReviewSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Tamanho")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.68))
+                        .foregroundStyle(Color.uishotInkSecondary)
 
                     SidebarSegmentedControl(
                         options: PointerSize.allCases,
@@ -2431,7 +2428,7 @@ struct FlowReviewSheet: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.88))
+                    .foregroundStyle(Color.uishotInk)
             }
         }
     }
@@ -2440,14 +2437,14 @@ struct FlowReviewSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Webcam (PiP)")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.90))
+                .foregroundStyle(Color.uishotInk)
 
             if !(flowSession?.cameraFrames.isEmpty ?? true) {
                 Toggle("Exibir webcam", isOn: $vm.webcamConfig.isVisible)
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .font(.system(size: 12.5))
-                    .foregroundStyle(.white.opacity(0.90))
+                    .foregroundStyle(Color.uishotInk)
 
                 if vm.webcamConfig.isVisible {
                     inspectorHairline
@@ -2455,7 +2452,7 @@ struct FlowReviewSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(vm.webcamConfig.shape == .cutout ? "Lado inferior" : "Posição")
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.65))
+                            .foregroundStyle(Color.uishotInkSecondary)
 
                         if vm.webcamConfig.shape == .cutout {
                             let sideBinding = Binding<WebcamCorner>(
@@ -2486,7 +2483,7 @@ struct FlowReviewSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Formato")
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.65))
+                            .foregroundStyle(Color.uishotInkSecondary)
                         SidebarSegmentedControl(
                             options: WebcamShape.allCases,
                             selection: $vm.webcamConfig.shape,
@@ -2498,7 +2495,7 @@ struct FlowReviewSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Tamanho")
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.65))
+                            .foregroundStyle(Color.uishotInkSecondary)
                         SidebarSegmentedControl(
                             options: WebcamSize.allCases,
                             selection: $vm.webcamConfig.size,
@@ -2512,20 +2509,20 @@ struct FlowReviewSheet: View {
                             .toggleStyle(.switch)
                             .controlSize(.small)
                             .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.88))
+                            .foregroundStyle(Color.uishotInk)
                     }
                 }
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "video.slash")
                         .font(.system(size: 28, weight: .light))
-                        .foregroundStyle(.white.opacity(0.42))
+                        .foregroundStyle(Color.uishotInkMuted)
                     Text("Nenhuma webcam gravada neste take")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(Color.uishotInk)
                     Text("Ative a câmera na barra lateral antes de iniciar uma nova gravação.")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.52))
+                        .foregroundStyle(Color.uishotInkSecondary)
                         .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
@@ -2538,14 +2535,14 @@ struct FlowReviewSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Áudio e legendas")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.90))
+                .foregroundStyle(Color.uishotInk)
 
             if let audioURL = flowSession?.audioURL {
                 Toggle("Áudio narrado", isOn: $includeAudioInExport)
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .font(.system(size: 12.5))
-                    .foregroundStyle(.white.opacity(0.90))
+                    .foregroundStyle(Color.uishotInk)
                     .onChange(of: includeAudioInExport) { _, enabled in
                         if !enabled {
                             audioPlayer?.pause()
@@ -2559,7 +2556,7 @@ struct FlowReviewSheet: View {
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .font(.system(size: 12.5))
-                        .foregroundStyle(.white.opacity(0.90))
+                        .foregroundStyle(Color.uishotInk)
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
@@ -2580,10 +2577,10 @@ struct FlowReviewSheet: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Narração gravada")
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.uishotInk)
                             Text("\(FlowExporter.formatDuration(audioOnlyTime)) / \(FlowExporter.formatDuration(audioPlayer?.duration ?? flowSession?.duration ?? 0))")
                                 .font(.system(size: 10.5).monospacedDigit())
-                                .foregroundStyle(.white.opacity(0.58))
+                                .foregroundStyle(Color.uishotInkSecondary)
                         }
 
                         Spacer(minLength: 4)
@@ -2591,7 +2588,7 @@ struct FlowReviewSheet: View {
 
                     Text(audioURL.lastPathComponent)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .foregroundStyle(Color.uishotInkMuted)
                         .lineLimit(1)
                         .truncationMode(.middle)
 
@@ -2614,14 +2611,14 @@ struct FlowReviewSheet: View {
                                     .font(.system(size: 11.5, weight: .medium))
                                 Image(systemName: "chevron.up.chevron.down")
                                     .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.62))
+                                    .foregroundStyle(Color.uishotInkSecondary)
                             }
-                            .foregroundStyle(.white.opacity(0.92))
+                            .foregroundStyle(Color.uishotInk)
                             .padding(.horizontal, 10)
                             .frame(height: 30)
                             .modifier(FlowGlassCapsuleModifier(isInteractive: true))
                         }
-                        .tint(.white)
+                        .tint(Color.uishotInk)
                         .menuStyle(.borderlessButton)
                         .menuIndicator(.hidden)
                         .fixedSize()
@@ -2634,7 +2631,7 @@ struct FlowReviewSheet: View {
                                     .controlSize(.small)
                                 Text("Transcrevendo…")
                                     .font(.system(size: 11))
-                                    .foregroundStyle(.white.opacity(0.75))
+                                    .foregroundStyle(Color.uishotInkSecondary)
                             }
                             .padding(.horizontal, 10)
                             .frame(height: 30)
@@ -2652,27 +2649,27 @@ struct FlowReviewSheet: View {
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.uishotSubtleFill))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
             } else {
                 HStack(spacing: 10) {
                     Image(systemName: "mic.slash")
                         .font(.system(size: 16))
-                        .foregroundStyle(.white.opacity(0.50))
+                        .foregroundStyle(Color.uishotInkSecondary)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Este fluxo foi gravado sem áudio")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.88))
+                            .foregroundStyle(Color.uishotInk)
                         Text(vm.micWarning ?? "Ative um microfone na barra lateral antes de gravar.")
                             .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.52))
+                            .foregroundStyle(Color.uishotInkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.uishotSubtleFill))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
             }
 
             if let transcriptError {
@@ -2689,15 +2686,15 @@ struct FlowReviewSheet: View {
                 HStack(spacing: 6) {
                     Text("Legendas")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.88))
+                        .foregroundStyle(Color.uishotInk)
 
                     if !transcriptSegments.isEmpty {
                         Text("\(transcriptSegments.count)")
                             .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.76))
+                            .foregroundStyle(Color.uishotInkSecondary)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
-                            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.12)))
+                            .background(Capsule(style: .continuous).fill(Color.uishotSubtleFill))
                     }
 
                     Spacer()
@@ -2716,13 +2713,13 @@ struct FlowReviewSheet: View {
                     VStack(spacing: 8) {
                         Image(systemName: "captions.bubble")
                             .font(.system(size: 24, weight: .light))
-                            .foregroundStyle(.white.opacity(0.42))
+                            .foregroundStyle(Color.uishotInkMuted)
                         Text("Nenhuma legenda ainda")
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.88))
+                            .foregroundStyle(Color.uishotInk)
                         Text("Use \"Transcrever\" (Apple Speech local) ou adicione legendas manualmente.")
                             .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.52))
+                            .foregroundStyle(Color.uishotInkSecondary)
                             .multilineTextAlignment(.center)
                         FlowDockCapsuleButton(
                             title: "Adicionar legenda manual",
@@ -2736,8 +2733,8 @@ struct FlowReviewSheet: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 18)
                     .padding(.horizontal, 10)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.045)))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.uishotCardFill))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
                 } else {
                     VStack(spacing: 7) {
                         ForEach(Array(transcriptSegments.enumerated()), id: \.element.id) { idx, seg in
@@ -2750,10 +2747,10 @@ struct FlowReviewSheet: View {
                                 } label: {
                                     Text("\(FlowExporter.formatDuration(seg.startTime)) - \(FlowExporter.formatDuration(seg.endTime))")
                                         .font(.system(size: 10, weight: .medium).monospacedDigit())
-                                        .foregroundStyle(.white.opacity(0.76))
+                                        .foregroundStyle(Color.uishotInkSecondary)
                                         .padding(.horizontal, 7)
                                         .padding(.vertical, 3.5)
-                                        .background(Capsule(style: .continuous).fill(Color.white.opacity(0.10)))
+                                        .background(Capsule(style: .continuous).fill(Color.uishotSubtleFill))
                                 }
                                 .buttonStyle(.plain)
                                 .help("Ir para \(FlowExporter.formatDuration(seg.startTime))")
@@ -2761,7 +2758,7 @@ struct FlowReviewSheet: View {
                                 TextField("Texto da legenda", text: $transcriptSegments[idx].text, axis: .vertical)
                                     .textFieldStyle(.plain)
                                     .font(.system(size: 12))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.uishotInk)
                                     .lineLimit(1...4)
 
                                 Button {
@@ -2769,17 +2766,17 @@ struct FlowReviewSheet: View {
                                 } label: {
                                     Image(systemName: "trash")
                                         .font(.system(size: 10.5))
-                                        .foregroundStyle(.white.opacity(0.52))
+                                        .foregroundStyle(Color.uishotInkSecondary)
                                         .frame(width: 22, height: 22)
-                                        .background(Circle().fill(Color.white.opacity(0.07)))
+                                        .background(Circle().fill(Color.uishotSubtleFill))
                                 }
                                 .buttonStyle(.plain)
                                 .help("Remover legenda")
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.06)))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75))
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.uishotSubtleFill))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
                         }
                     }
                 }
@@ -2792,7 +2789,7 @@ struct FlowReviewSheet: View {
                 HStack {
                     Text("Roteiro e legenda")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(Color.uishotInkSecondary)
                     Spacer()
                     if let copyFeedbackText {
                         Label(copyFeedbackText, systemImage: "checkmark.circle.fill")
@@ -2842,12 +2839,12 @@ struct FlowReviewSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Saída e corte")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.90))
+                .foregroundStyle(Color.uishotInk)
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("Otimização / uso")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundStyle(Color.uishotInkSecondary)
 
                 LazyVGrid(
                     columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)],
@@ -2865,7 +2862,7 @@ struct FlowReviewSheet: View {
 
                 Text(exportPreset.tooltip)
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.52))
+                    .foregroundStyle(Color.uishotInkSecondary)
             }
 
             inspectorHairline
@@ -2873,20 +2870,20 @@ struct FlowReviewSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Intervalo ativo")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundStyle(Color.uishotInkSecondary)
 
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(hasTimelineEdits ? "Edição ativa" : "Vídeo completo")
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.uishotInk)
                         Text("\(FlowExporter.formatTimecode(activeTrimRange.lowerBound)) → \(FlowExporter.formatTimecode(activeTrimRange.upperBound)) · \(String(format: "%.1fs", activeEditedDuration))")
                             .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.60))
+                            .foregroundStyle(Color.uishotInkSecondary)
                         if removedSegmentsCount > 0 || abs(playbackSpeed - 1.0) > 0.01 {
                             Text("\(removedSegmentsCount) \(removedSegmentsCount == 1 ? "trecho removido" : "trechos removidos") · \(formatSpeedLabel(playbackSpeed))")
                                 .font(.system(size: 10.5))
-                                .foregroundStyle(.white.opacity(0.50))
+                                .foregroundStyle(Color.uishotInkSecondary)
                         }
                     }
                     Spacer()
@@ -2900,8 +2897,8 @@ struct FlowReviewSheet: View {
                     }
                 }
                 .padding(12)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.uishotSubtleFill))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
             }
 
             inspectorHairline
@@ -2909,7 +2906,7 @@ struct FlowReviewSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Ações rápidas")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundStyle(Color.uishotInkSecondary)
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                     FlowDockCapsuleButton(
@@ -3065,13 +3062,13 @@ struct FlowReviewSheet: View {
                 VStack(spacing: 10) {
                     Image(systemName: "photo.on.rectangle.angled")
                         .font(.system(size: 32, weight: .light))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .foregroundStyle(Color.uishotInkMuted)
                     Text("Nenhuma tela marcada neste fluxo")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.uishotInk)
                     Text("Clique em elementos durante a gravação ou use ⌘K para marcar telas.")
                         .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.58))
+                        .foregroundStyle(Color.uishotInkSecondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(24)
@@ -3101,11 +3098,11 @@ struct FlowReviewSheet: View {
                                 } label: {
                                     Image(systemName: isPlayingSteps ? "pause.fill" : "play.fill")
                                         .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.uishotInk)
                                         .frame(width: 26, height: 26)
                                         .background(
                                             Circle()
-                                                .fill(isPlayingSteps ? Color.uishotBrand : Color.white.opacity(0.12))
+                                                .fill(isPlayingSteps ? Color.uishotBrand : Color.uishotSubtleFill)
                                         )
                                         .contentShape(Circle())
                                 }
@@ -3119,7 +3116,7 @@ struct FlowReviewSheet: View {
                                 } label: {
                                     Image(systemName: "chevron.left")
                                         .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(.white.opacity(0.88))
+                                        .foregroundStyle(Color.uishotInk)
                                         .frame(width: 24, height: 24)
                                         .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 }
@@ -3132,7 +3129,7 @@ struct FlowReviewSheet: View {
                                 } label: {
                                     Image(systemName: "chevron.right")
                                         .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(.white.opacity(0.88))
+                                        .foregroundStyle(Color.uishotInk)
                                         .frame(width: 24, height: 24)
                                         .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 }
@@ -3143,7 +3140,7 @@ struct FlowReviewSheet: View {
 
                             Text(String(format: "%02d", activeIdx + 1))
                                 .font(.system(size: 11, weight: .bold).monospacedDigit())
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.uishotInk)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
                                 .background(
@@ -3154,12 +3151,12 @@ struct FlowReviewSheet: View {
                             TextField("Título do passo", text: $stepsDraft[activeIdx].title)
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.uishotInk)
                                 .frame(minWidth: 110, maxWidth: 260)
 
                             Text("\(activeStep.kind.label) · \(FlowExporter.formatDuration(activeStep.timestamp))")
                                 .font(.system(size: 11).monospacedDigit())
-                                .foregroundStyle(.white.opacity(0.55))
+                                .foregroundStyle(Color.uishotInkSecondary)
                                 .lineLimit(1)
 
                             Spacer(minLength: 8)
@@ -3175,9 +3172,9 @@ struct FlowReviewSheet: View {
                             } label: {
                                 Image(systemName: "trash")
                                     .font(.system(size: 11.5))
-                                    .foregroundStyle(.white.opacity(0.65))
+                                    .foregroundStyle(Color.uishotInkSecondary)
                                     .frame(width: 26, height: 26)
-                                    .background(Circle().fill(Color.white.opacity(0.08)))
+                                    .background(Circle().fill(Color.uishotSubtleFill))
                                     .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
@@ -3187,11 +3184,11 @@ struct FlowReviewSheet: View {
                         .padding(.vertical, 7)
                         .background(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Color.white.opacity(0.08))
+                                .fill(Color.uishotSubtleFill)
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                                .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
                         )
                         .padding(.horizontal, 22)
                     }
@@ -3228,7 +3225,7 @@ struct FlowReviewSheet: View {
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+                                .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
                         )
                         .padding(.horizontal, 22)
                         .onChange(of: selectedStepId) { _, newId in
@@ -3325,7 +3322,7 @@ struct FlowReviewSheet: View {
                 VStack(alignment: .leading, spacing: 7) {
                     Text("Versão principal")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.60))
+                        .foregroundStyle(Color.uishotInkSecondary)
 
                     let mainThumb = flowSession?.pageFrame(at: activeTrimRange.lowerBound)?.jpegData ?? flowSession?.pageFrames.first?.jpegData
                     let speedSuffix = abs(playbackSpeed - 1.0) > 0.01 ? " · \(formatSpeedLabel(playbackSpeed))" : ""
@@ -3347,7 +3344,7 @@ struct FlowReviewSheet: View {
                     VStack(alignment: .leading, spacing: 7) {
                         Text("Trechos da timeline (\(nonRemovedSegments.count))")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.60))
+                            .foregroundStyle(Color.uishotInkSecondary)
 
                         VStack(spacing: 6) {
                             ForEach(Array(nonRemovedSegments.enumerated()), id: \.element.id) { idx, seg in
@@ -3361,17 +3358,17 @@ struct FlowReviewSheet: View {
                 VStack(alignment: .leading, spacing: 7) {
                     Text("Recortes salvos (\(savedExportsForCurrentTake.count))")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.60))
+                        .foregroundStyle(Color.uishotInkSecondary)
 
                     if savedExportsForCurrentTake.isEmpty {
                         Text("Salve um GIF ou vídeo na sessão para visualizar recortes aqui.")
                             .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.45))
+                            .foregroundStyle(Color.uishotInkMuted)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.04)))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75))
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.uishotCardFill))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.uishotSubtleFill, lineWidth: 0.75))
                     } else {
                         VStack(spacing: 6) {
                             ForEach(savedExportsForCurrentTake, id: \.media.id) { item in
@@ -3395,7 +3392,7 @@ struct FlowReviewSheet: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color.black.opacity(0.24))
+                .fill(Color.uishotPanelFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .fill(.ultraThinMaterial)
@@ -3405,7 +3402,7 @@ struct FlowReviewSheet: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
         )
         .shadow(color: .black.opacity(0.24), radius: 18, y: 6)
     }
@@ -3457,18 +3454,18 @@ struct FlowReviewSheet: View {
                     HStack(spacing: 5) {
                         Text(title)
                             .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(.white.opacity(isSelected ? 1.0 : 0.90))
+                            .foregroundStyle(isSelected ? .white : Color.uishotInk)
                             .lineLimit(1)
 
                         if let badge {
                             Text(badge)
                                 .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(isSelected ? .white : .white.opacity(0.75))
+                                .foregroundStyle(isSelected ? .white : Color.uishotInkSecondary)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
                                 .background(
                                     Capsule(style: .continuous)
-                                        .fill(isSelected ? Color.white.opacity(0.22) : Color.white.opacity(0.12))
+                                        .fill(isSelected ? Color.white.opacity(0.22) : Color.uishotSubtleFill)
                                 )
                         }
                     }
@@ -3476,7 +3473,7 @@ struct FlowReviewSheet: View {
                     HStack(spacing: 5) {
                         Text(subtitle)
                             .font(.system(size: 10.5).monospacedDigit())
-                            .foregroundStyle(isSelected ? .white.opacity(0.82) : .white.opacity(0.52))
+                            .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.uishotInkSecondary)
                             .lineLimit(1)
 
                         if !icons.isEmpty {
@@ -3496,12 +3493,12 @@ struct FlowReviewSheet: View {
             .padding(8)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isSelected ? Color.uishotBrand : Color.white.opacity(0.055))
+                    .fill(isSelected ? Color.uishotBrand : Color.uishotCardFill)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(
-                        isSelected ? Color.white.opacity(0.24) : Color.white.opacity(0.10),
+                        isSelected ? Color.white.opacity(0.24) : Color.uishotBorder,
                         lineWidth: 0.75
                     )
             )
@@ -3520,17 +3517,17 @@ struct FlowReviewSheet: View {
                 VStack(spacing: 8) {
                     Image(systemName: "film")
                         .font(.system(size: 32, weight: .light))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .foregroundStyle(Color.uishotInkMuted)
                     Text("Sem quadros suficientes para visualizar")
                         .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.70))
+                        .foregroundStyle(Color.uishotInkSecondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color.black.opacity(0.24))
+                .fill(Color.uishotPanelFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .fill(.ultraThinMaterial)
@@ -3540,7 +3537,7 @@ struct FlowReviewSheet: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
         )
         .shadow(color: .black.opacity(0.24), radius: 18, y: 6)
     }
@@ -3552,7 +3549,7 @@ struct FlowReviewSheet: View {
                     HStack(spacing: 6) {
                         Text(saved.media.name)
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.uishotInk)
                             .lineLimit(1)
                         Text(saved.media.kind.badgeLabel)
                             .font(.system(size: 10, weight: .semibold))
@@ -3563,7 +3560,7 @@ struct FlowReviewSheet: View {
                     }
                     Text("\(String(format: "%.1fs", saved.media.duration)) · \(saved.media.formattedSize) · \(saved.media.filename)")
                         .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(Color.uishotInkSecondary)
                         .lineLimit(1)
                 }
 
@@ -3574,7 +3571,7 @@ struct FlowReviewSheet: View {
 
             ZStack {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.black.opacity(0.45))
+                    .fill(Color.uishotMediaWell)
 
                 if saved.media.kind == .mp4 {
                     SavedExportVideoPlayerView(url: saved.media.fileURL)
@@ -3586,7 +3583,7 @@ struct FlowReviewSheet: View {
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75)
+                    .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
             )
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3652,11 +3649,11 @@ struct FlowReviewSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(stageTitle)
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.uishotInk)
                         .lineLimit(1)
                     Text("\(FlowExporter.formatTimecode(range.lowerBound)) → \(FlowExporter.formatTimecode(range.upperBound)) · \(String(format: "%.1fs", stageDuration))")
                         .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(Color.uishotInkSecondary)
                 }
 
                 Spacer()
@@ -3751,7 +3748,7 @@ struct FlowReviewSheet: View {
                         } label: {
                             Image(systemName: "backward.end.fill")
                                 .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.82))
+                                .foregroundStyle(Color.uishotInk)
                                 .frame(width: 28, height: 28)
                                 .contentShape(Circle())
                         }
@@ -3766,7 +3763,7 @@ struct FlowReviewSheet: View {
                         } label: {
                             Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.uishotInk)
                                 .frame(width: 36, height: 36)
                                 .modifier(FlowGlassCircleModifier())
                                 .contentShape(Circle())
@@ -3783,7 +3780,7 @@ struct FlowReviewSheet: View {
                         } label: {
                             Image(systemName: "goforward.5")
                                 .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.82))
+                                .foregroundStyle(Color.uishotInk)
                                 .frame(width: 28, height: 28)
                                 .contentShape(Circle())
                         }
@@ -3915,10 +3912,10 @@ struct FlowReviewSheet: View {
                 VStack(spacing: 8) {
                     Image(systemName: "square.and.arrow.down")
                         .font(.system(size: 32, weight: .light))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .foregroundStyle(Color.uishotInkMuted)
                     Text("Sem quadros suficientes para exportar")
                         .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.70))
+                        .foregroundStyle(Color.uishotInkSecondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -3927,7 +3924,7 @@ struct FlowReviewSheet: View {
 
     private var inspectorHairline: some View {
         Rectangle()
-            .fill(Color.white.opacity(0.10))
+            .fill(Color.uishotBorder)
             .frame(height: 0.75)
     }
 
@@ -4806,7 +4803,7 @@ private struct FlowFilmstripTile: View {
                             .foregroundStyle(step.isIncluded ? Color.uishotBrand : Color.white.opacity(0.85))
                             .background(
                                 Circle()
-                                    .fill(step.isIncluded ? Color.white : Color.black.opacity(0.45))
+                                    .fill(step.isIncluded ? Color.white : Color.uishotMediaWell)
                                     .frame(width: 11, height: 11)
                             )
                     }
@@ -5186,7 +5183,7 @@ private struct CutTimelineView: View {
     @State private var isDraggingIn = false
     @State private var isDraggingOut = false
 
-    private let headerWidth: CGFloat = 156
+    private let headerWidth: CGFloat = 184
     private let rulerHeight: CGFloat = 30
     private let v1Height: CGFloat = 60
     private let v2Height: CGFloat = 44
@@ -5209,7 +5206,7 @@ private struct CutTimelineView: View {
                 .frame(width: headerWidth)
 
             Rectangle()
-                .fill(Color.white.opacity(0.10))
+                .fill(Color.uishotSubtleFill)
                 .frame(width: 0.75)
 
             GeometryReader { outerGeo in
@@ -5224,7 +5221,7 @@ private struct CutTimelineView: View {
                                 .frame(width: canvasW, height: rulerHeight)
 
                             Rectangle()
-                                .fill(Color.white.opacity(0.10))
+                                .fill(Color.uishotSubtleFill)
                                 .frame(width: canvasW, height: 0.75)
 
                             ZStack(alignment: .topLeading) {
@@ -5288,12 +5285,12 @@ private struct CutTimelineView: View {
         .frame(height: totalHeight)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.black.opacity(0.40))
+                .fill(Color.uishotTimelineTrackBg)
         )
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
         )
     }
 
@@ -5303,8 +5300,10 @@ private struct CutTimelineView: View {
             HStack(spacing: 4) {
                 Text("TIMELINE")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Color.uishotInkSecondary)
                     .tracking(0.6)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: 4)
                 HStack(spacing: 3) {
                     Button {
@@ -5314,9 +5313,9 @@ private struct CutTimelineView: View {
                     } label: {
                         Image(systemName: "minus")
                             .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(zoom <= 1.05 ? .white.opacity(0.28) : .white.opacity(0.82))
+                            .foregroundStyle(zoom <= 1.05 ? Color.uishotInkMuted : Color.uishotInk)
                             .frame(width: 18, height: 18)
-                            .background(Circle().fill(Color.white.opacity(zoom <= 1.05 ? 0.04 : 0.10)))
+                            .background(Circle().fill(zoom <= 1.05 ? Color.uishotCardFill : Color.uishotSubtleFill))
                     }
                     .buttonStyle(.plain)
                     .disabled(zoom <= 1.05)
@@ -5335,9 +5334,9 @@ private struct CutTimelineView: View {
                     } label: {
                         Text("\(Int(zoom))x")
                             .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.86))
+                            .foregroundStyle(Color.uishotInk)
                             .frame(minWidth: 26, minHeight: 18, maxHeight: 18)
-                            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.10)))
+                            .background(Capsule(style: .continuous).fill(Color.uishotSubtleFill))
                     }
                     .buttonStyle(.plain)
                     .help("Alternar zoom da timeline (1x, 2x, 3x, 4x)")
@@ -5349,9 +5348,9 @@ private struct CutTimelineView: View {
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(zoom >= 3.95 ? .white.opacity(0.28) : .white.opacity(0.82))
+                            .foregroundStyle(zoom >= 3.95 ? Color.uishotInkMuted : Color.uishotInk)
                             .frame(width: 18, height: 18)
-                            .background(Circle().fill(Color.white.opacity(zoom >= 3.95 ? 0.04 : 0.10)))
+                            .background(Circle().fill(zoom >= 3.95 ? Color.uishotCardFill : Color.uishotSubtleFill))
                     }
                     .buttonStyle(.plain)
                     .disabled(zoom >= 3.95)
@@ -5362,7 +5361,7 @@ private struct CutTimelineView: View {
             .frame(height: rulerHeight)
 
             Rectangle()
-                .fill(Color.white.opacity(0.10))
+                .fill(Color.uishotBorder)
                 .frame(height: 0.75)
 
             VStack(spacing: trackSpacing) {
@@ -5371,14 +5370,14 @@ private struct CutTimelineView: View {
                     trackBadge("V1", color: .uishotBrand)
                     Text("Tela")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.90))
+                        .foregroundStyle(Color.uishotInk)
                     Spacer(minLength: 4)
                     Button(action: onTogglePointer) {
                         Image(systemName: isPointerVisible ? "cursorarrow.motionlines" : "eye.slash")
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(isPointerVisible ? .white.opacity(0.88) : .white.opacity(0.38))
+                            .foregroundStyle(isPointerVisible ? Color.uishotInk : Color.uishotInkMuted)
                             .frame(width: 26, height: 26)
-                            .background(Circle().fill(Color.white.opacity(isPointerVisible ? 0.12 : 0.05)))
+                            .background(Circle().fill(isPointerVisible ? Color.uishotSubtleFill : Color.uishotCardFill))
                     }
                     .buttonStyle(.plain)
                     .help(isPointerVisible ? "Ocultar ponteiro" : "Mostrar ponteiro")
@@ -5391,14 +5390,14 @@ private struct CutTimelineView: View {
                     trackBadge("V2", color: hasWebcam ? .purple : .gray.opacity(0.45))
                     Text("Cam")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(hasWebcam ? 0.90 : 0.40))
+                        .foregroundStyle(hasWebcam ? Color.uishotInk : Color.uishotInkMuted)
                     Spacer(minLength: 4)
                     Button(action: onToggleWebcam) {
                         Image(systemName: isWebcamVisible && hasWebcam ? "eye.fill" : "eye.slash.fill")
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(hasWebcam ? (isWebcamVisible ? .white.opacity(0.88) : .white.opacity(0.38)) : .white.opacity(0.22))
+                            .foregroundStyle(hasWebcam ? (isWebcamVisible ? Color.uishotInk : Color.uishotInkMuted) : Color.uishotInkMuted.opacity(0.6))
                             .frame(width: 26, height: 26)
-                            .background(Circle().fill(Color.white.opacity(hasWebcam && isWebcamVisible ? 0.12 : 0.05)))
+                            .background(Circle().fill(hasWebcam && isWebcamVisible ? Color.uishotSubtleFill : Color.uishotCardFill))
                     }
                     .buttonStyle(.plain)
                     .disabled(!hasWebcam)
@@ -5412,14 +5411,14 @@ private struct CutTimelineView: View {
                     trackBadge("A1", color: hasAudio ? .green : .gray.opacity(0.45))
                     Text("Áudio")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(hasAudio ? 0.90 : 0.40))
+                        .foregroundStyle(hasAudio ? Color.uishotInk : Color.uishotInkMuted)
                     Spacer(minLength: 4)
                     Button(action: onToggleAudio) {
                         Image(systemName: isAudioEnabled && hasAudio ? "speaker.wave.2.fill" : "speaker.slash.fill")
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(hasAudio ? (isAudioEnabled ? .white.opacity(0.88) : .red.opacity(0.85)) : .white.opacity(0.22))
+                            .foregroundStyle(hasAudio ? (isAudioEnabled ? Color.uishotInk : Color.red.opacity(0.85)) : Color.uishotInkMuted.opacity(0.6))
                             .frame(width: 26, height: 26)
-                            .background(Circle().fill(Color.white.opacity(hasAudio && isAudioEnabled ? 0.12 : 0.05)))
+                            .background(Circle().fill(hasAudio && isAudioEnabled ? Color.uishotSubtleFill : Color.uishotCardFill))
                     }
                     .buttonStyle(.plain)
                     .disabled(!hasAudio)
@@ -5442,7 +5441,7 @@ private struct CutTimelineView: View {
 
     private func rulerLayer(width: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
-            Color.black.opacity(0.22)
+            Color.uishotSubtleFill
 
             Canvas { ctx, size in
                 let stepSeconds: Double
@@ -5471,7 +5470,7 @@ private struct CutTimelineView: View {
                     if isMajor && x < size.width - 28 {
                         let label = Text(FlowExporter.formatDuration(t))
                             .font(.system(size: 9.5).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.55))
+                            .foregroundStyle(Color.uishotInkSecondary)
                         ctx.draw(label, at: CGPoint(x: x + 4, y: 10), anchor: .leading)
                     }
                     t += minorStep
@@ -5499,7 +5498,7 @@ private struct CutTimelineView: View {
     private func screenTrackLayer(width: CGFloat) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.white.opacity(0.06))
+                .fill(Color.uishotSubtleFill)
 
             if !screenThumbs.isEmpty {
                 HStack(spacing: 0) {
@@ -5515,7 +5514,7 @@ private struct CutTimelineView: View {
             } else {
                 Text("Tela")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.white.opacity(0.35))
+                    .foregroundStyle(Color.uishotInkMuted)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -5556,13 +5555,13 @@ private struct CutTimelineView: View {
             } else {
                 Text("Sem webcam")
                     .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.28))
+                    .foregroundStyle(Color.uishotInkMuted)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(hasWebcam ? Color.purple.opacity(isWebcamVisible ? 0.45 : 0.20) : Color.white.opacity(0.08), lineWidth: 0.75)
+                .strokeBorder(hasWebcam ? Color.purple.opacity(isWebcamVisible ? 0.45 : 0.20) : Color.uishotSubtleFill, lineWidth: 0.75)
         )
     }
 
@@ -5593,7 +5592,7 @@ private struct CutTimelineView: View {
                 if !isAudioEnabled {
                     Text("Mudo")
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.90))
+                        .foregroundStyle(Color.uishotInk)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(Capsule(style: .continuous).fill(Color.red.opacity(0.75)))
@@ -5601,13 +5600,13 @@ private struct CutTimelineView: View {
             } else {
                 Text("Sem áudio")
                     .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.28))
+                    .foregroundStyle(Color.uishotInkMuted)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(hasAudio ? Color.green.opacity(isAudioEnabled ? 0.42 : 0.18) : Color.white.opacity(0.08), lineWidth: 0.75)
+                .strokeBorder(hasAudio ? Color.green.opacity(isAudioEnabled ? 0.42 : 0.18) : Color.uishotSubtleFill, lineWidth: 0.75)
         )
     }
 
@@ -5642,7 +5641,7 @@ private struct CutTimelineView: View {
                         if segW >= 54 {
                             Text("Cortado")
                                 .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.88))
+                                .foregroundStyle(Color.uishotInk)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(Capsule(style: .continuous).fill(Color.red.opacity(0.65)))
@@ -5667,7 +5666,7 @@ private struct CutTimelineView: View {
                                 if seg.zoomScale > 1.01 {
                                     Text(String(format: "%.2gx", seg.zoomScale))
                                         .font(.system(size: 8.5, weight: .bold).monospacedDigit())
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.uishotInk)
                                         .padding(.horizontal, 4)
                                         .padding(.vertical, 2)
                                         .background(Capsule(style: .continuous).fill(Color.blue.opacity(0.88)))
@@ -6142,12 +6141,21 @@ struct FlowAmbientBackdrop: View {
     let accentHex: String?
     var imageURL: URL? = nil
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var ambientImage: NSImage?
+
+    private var isDark: Bool {
+        colorScheme == .dark
+    }
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                Color(red: 16.0 / 255.0, green: 18.0 / 255.0, blue: 22.0 / 255.0)
+                if isDark {
+                    Color(red: 16.0 / 255.0, green: 18.0 / 255.0, blue: 22.0 / 255.0)
+                } else {
+                    Color(white: 0.965)
+                }
 
                 if let ambientImage {
                     Image(nsImage: ambientImage)
@@ -6155,13 +6163,13 @@ struct FlowAmbientBackdrop: View {
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)
                         .blur(radius: 76)
-                        .saturation(1.3)
-                        .opacity(0.65)
+                        .saturation(isDark ? 1.3 : 1.1)
+                        .opacity(isDark ? 0.65 : 0.22)
                         .transition(.opacity)
                 } else {
                     RadialGradient(
                         colors: [
-                            PointerColorUtils.swiftUIColor(from: accentHex ?? "#FF6543").opacity(0.22),
+                            PointerColorUtils.swiftUIColor(from: accentHex ?? "#FF6543").opacity(isDark ? 0.22 : 0.14),
                             Color.clear
                         ],
                         center: .topLeading,
@@ -6170,15 +6178,27 @@ struct FlowAmbientBackdrop: View {
                     )
                 }
 
-                LinearGradient(
-                    colors: [
-                        Color.black.opacity(0.48),
-                        Color.black.opacity(0.64),
-                        Color.black.opacity(0.76)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+                if isDark {
+                    LinearGradient(
+                        colors: [
+                            Color.black.opacity(0.48),
+                            Color.black.opacity(0.64),
+                            Color.black.opacity(0.76)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                } else {
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.74),
+                            Color.white.opacity(0.80),
+                            Color.white.opacity(0.86)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
             }
             .animation(.easeOut(duration: 0.35), value: ambientImage != nil)
             .frame(width: geo.size.width, height: geo.size.height)
@@ -6247,11 +6267,11 @@ struct FlowGlassCapsuleModifier: ViewModifier {
             content
                 .background(
                     Capsule(style: .continuous)
-                        .fill(Color.white.opacity(0.10))
+                        .fill(Color.uishotSubtleFill)
                 )
                 .overlay(
                     Capsule(style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
+                        .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
                 )
         }
     }
@@ -6266,11 +6286,11 @@ struct FlowGlassCircleModifier: ViewModifier {
             content
                 .background(
                     Circle()
-                        .fill(Color.white.opacity(0.10))
+                        .fill(Color.uishotSubtleFill)
                 )
                 .overlay(
                     Circle()
-                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
+                        .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
                 )
         }
     }
@@ -6291,7 +6311,7 @@ struct FlowIslandTabControl: View {
                 } label: {
                     Text(tab.rawValue)
                         .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(.white.opacity(isSelected ? 1.0 : 0.68))
+                        .foregroundStyle(isSelected ? .white : Color.uishotInkSecondary)
                         .padding(.horizontal, 14)
                         .frame(height: 30)
                         .background {
@@ -6337,7 +6357,7 @@ private struct FlowDockCapsuleButton: View {
                     .font(.system(size: 12, weight: isProminent ? .semibold : .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(.white.opacity(isDisabled ? 0.65 : (isProminent || isHovered ? 1.0 : 0.90)))
+            .foregroundStyle(isProminent ? Color.white.opacity(isDisabled ? 0.65 : 1.0) : Color.uishotInk.opacity(isDisabled ? 0.45 : 1.0))
             .padding(.horizontal, 13)
             .frame(height: 32)
             .background(
@@ -6345,13 +6365,13 @@ private struct FlowDockCapsuleButton: View {
                     .fill(
                         isProminent
                             ? Color.uishotBrand.opacity(isDisabled ? 0.45 : (isHovered ? 0.90 : 1.0))
-                            : Color.white.opacity(isHovered && !isDisabled ? 0.17 : 0.11)
+                            : (isHovered && !isDisabled ? Color.uishotCardHoverFill : Color.uishotSubtleFill)
                     )
             )
             .overlay(
                 Capsule(style: .continuous)
                     .strokeBorder(
-                        isProminent ? Color.white.opacity(0.24) : Color.white.opacity(0.16),
+                        isProminent ? Color.white.opacity(0.24) : Color.uishotBorder,
                         lineWidth: 0.75
                     )
             )
@@ -6391,17 +6411,17 @@ private struct FlowGlassTogglePill: View {
                     .font(.system(size: 11.5, weight: isOn ? .semibold : .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(.white.opacity(isOn ? 1.0 : 0.68))
+            .foregroundStyle(isOn ? Color.uishotAccent : Color.uishotInkSecondary)
             .padding(.horizontal, 11)
             .frame(height: 28)
             .background(
                 Capsule(style: .continuous)
-                    .fill(isOn ? Color.uishotBrand.opacity(0.24) : Color.white.opacity(0.08))
+                    .fill(isOn ? Color.uishotBrand.opacity(0.18) : Color.uishotSubtleFill)
             )
             .overlay(
                 Capsule(style: .continuous)
                     .strokeBorder(
-                        isOn ? Color.uishotBrand.opacity(0.65) : Color.white.opacity(0.14),
+                        isOn ? Color.uishotBrand.opacity(0.55) : Color.uishotBorder,
                         lineWidth: 0.75
                     )
             )
@@ -6442,11 +6462,11 @@ private struct FlowScrubBar: View {
                 let width = max(1, geo.size.width)
                 ZStack(alignment: .leading) {
                     Capsule(style: .continuous)
-                        .fill(Color.white.opacity(0.22))
+                        .fill(Color.uishotBorderStrong)
                         .frame(height: trackHeight)
 
                     Capsule(style: .continuous)
-                        .fill(Color.white.opacity(0.88))
+                        .fill(Color.uishotInk)
                         .frame(width: max(trackHeight, width * CGFloat(fraction)), height: trackHeight)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
@@ -6482,7 +6502,7 @@ private struct FlowScrubBar: View {
                 Text("-\(FlowExporter.formatDuration(remaining))")
             }
             .font(.system(size: 10.5).monospacedDigit())
-            .foregroundStyle(.white.opacity(0.55))
+            .foregroundStyle(Color.uishotInkSecondary)
         }
     }
 }
@@ -6503,7 +6523,7 @@ private struct PreviewFrameThumb: View {
             } else {
                 Image(systemName: "film")
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.35))
+                    .foregroundStyle(Color.uishotInkMuted)
             }
         }
         .clipped()

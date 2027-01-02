@@ -164,14 +164,14 @@ struct ContentView: View {
                     if #available(macOS 26.0, *) {
                         ToolbarItem(id: "studio.mode", placement: .navigation) {
                             ToolbarModeToggle(selection: $vm.toolbarActionMode)
-                                .disabled(vm.isBusy || vm.isRecordingFlow)
+                                .disabled(vm.isBusy || vm.isRecordingFlow || vm.isCountdownActive)
                                 .padding(.leading, 12)
                         }
                         .sharedBackgroundVisibility(.hidden)
                     } else {
                         ToolbarItem(id: "studio.mode", placement: .navigation) {
                             ToolbarModeToggle(selection: $vm.toolbarActionMode)
-                                .disabled(vm.isBusy || vm.isRecordingFlow)
+                                .disabled(vm.isBusy || vm.isRecordingFlow || vm.isCountdownActive)
                                 .padding(.leading, 12)
                         }
                     }
@@ -264,8 +264,12 @@ struct ContentView: View {
                 EmptyView()
             }
 
-            WindowCloseObserver(vm: vm, isFullWindowOverlay: isFullWindowContextActive)
-                .frame(width: 0, height: 0)
+            WindowCloseObserver(
+                vm: vm,
+                isFullWindowOverlay: isFullWindowContextActive,
+                shouldCollapseSidebar: isContentBlocked
+            )
+            .frame(width: 0, height: 0)
         }
         .animation(.easeOut(duration: 0.2), value: vm.showLibraryOverlay)
         .animation(.easeOut(duration: 0.2), value: vm.showDesktopPickerOverlay)
@@ -273,9 +277,11 @@ struct ContentView: View {
         .quickLookPreview($vm.quickLookURL)
         .sheet(isPresented: $vm.showAdvancedSheet) {
             AdvancedOptionsSheet(vm: vm)
+                .preferredColorScheme(vm.appAppearance.preferredColorScheme)
         }
         .sheet(isPresented: $vm.showRouteCrawlSheet) {
             RouteCrawlSheet(vm: vm)
+                .preferredColorScheme(vm.appAppearance.preferredColorScheme)
         }
         .sheet(isPresented: $vm.showProjectsFolderOnboarding, onDismiss: {
             if UserDefaults.standard.string(forKey: "projectsLibraryDirectory") == nil {
@@ -283,6 +289,7 @@ struct ContentView: View {
             }
         }) {
             ProjectsFolderSetupSheet(vm: vm)
+                .preferredColorScheme(vm.appAppearance.preferredColorScheme)
         }
         .onChange(of: vm.showFlowReviewSheet) { _, _ in
             vm.syncCameraPreviewState()
@@ -350,7 +357,15 @@ struct ContentView: View {
 
     private var primaryActionButton: some View {
         Group {
-            if vm.toolbarActionMode == .record {
+            if let remaining = vm.captureCountdownRemaining {
+                ToolbarPrimaryCapsuleButton(
+                    title: "Cancelar (\(remaining)s)",
+                    tint: .red,
+                    isDisabled: false,
+                    tooltip: "Cancelar temporizador (Esc)",
+                    action: { vm.cancelCaptureCountdown() }
+                )
+            } else if vm.toolbarActionMode == .record {
                 if vm.isRecordingFlow {
                     ToolbarPrimaryCapsuleButton(
                         title: "Parar \(FlowExporter.formatDuration(vm.recordingElapsed))",
@@ -364,9 +379,12 @@ struct ContentView: View {
                         title: "Gravar",
                         tint: .uishotBrand,
                         isDisabled: !vm.canRecord,
-                        tooltip: vm.captureChannel == .desktop
-                            ? "Gravar tela ou janela selecionada (⌘⇧G)"
-                            : "Gravar fluxo em vídeo, GIF e prints (⌘⇧G)",
+                        tooltip: {
+                            let base = vm.captureChannel == .desktop
+                                ? "Gravar tela ou janela selecionada (⌘⇧G)"
+                                : "Gravar fluxo em vídeo, GIF e prints (⌘⇧G)"
+                            return vm.captureTimerDelay == .off ? base : "\(base) · temporizador \(vm.captureTimerDelay.shortLabel)"
+                        }(),
                         action: { vm.startFlowRecording() }
                     )
                 }
@@ -384,7 +402,9 @@ struct ContentView: View {
                         title: "Capturar",
                         tint: .uishotBrand,
                         isDisabled: !vm.canCapture,
-                        tooltip: "Capturar lote de prints (⌘R)",
+                        tooltip: vm.captureTimerDelay == .off
+                            ? "Capturar lote de prints (⌘R)"
+                            : "Capturar após \(vm.captureTimerDelay.shortLabel) (⌘R)",
                         action: { vm.startCapture() }
                     )
                 }
@@ -396,7 +416,7 @@ struct ContentView: View {
         HStack(spacing: 8) {
             ToolbarSourceChannelToggle(
                 selection: vm.captureChannel,
-                isDisabled: vm.isBusy || vm.isRecordingFlow,
+                isDisabled: vm.isBusy || vm.isRecordingFlow || vm.isCountdownActive,
                 onSelect: { channel in
                     if channel == .desktop && vm.captureChannel == .desktop {
                         if vm.showDesktopPickerOverlay {
@@ -422,7 +442,7 @@ struct ContentView: View {
         DesktopTargetBar(
             target: vm.desktopTarget,
             isPickerOpen: vm.showDesktopPickerOverlay,
-            isDisabled: vm.isBusy || vm.isRecordingFlow,
+            isDisabled: vm.isBusy || vm.isRecordingFlow || vm.isCountdownActive,
             onTogglePicker: {
                 if vm.showDesktopPickerOverlay {
                     vm.showDesktopPickerOverlay = false
@@ -589,16 +609,19 @@ private struct ToolbarPrimaryCapsuleButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                .foregroundStyle(.white.opacity(isDisabled ? 0.72 : 1.0))
+                .foregroundStyle(isDisabled ? Color.primary.opacity(0.42) : Color.white)
                 .padding(.horizontal, 14)
                 .frame(minWidth: 96, minHeight: ToolbarMetrics.controlHeight, maxHeight: ToolbarMetrics.controlHeight)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(tint.opacity(isDisabled ? 0.42 : (isHovered ? 0.90 : 1.0)))
+                        .fill(isDisabled ? Color.primary.opacity(0.08) : tint.opacity(isHovered ? 0.90 : 1.0))
                 )
                 .overlay(
                     Capsule(style: .continuous)
-                        .strokeBorder(Color.white.opacity(isDisabled ? 0.08 : 0.22), lineWidth: 0.75)
+                        .strokeBorder(
+                            isDisabled ? Color.primary.opacity(0.10) : Color.white.opacity(0.22),
+                            lineWidth: 0.75
+                        )
                 )
                 .shadow(color: isDisabled ? .clear : .black.opacity(0.16), radius: 3, y: 1)
                 .contentShape(Capsule())
@@ -829,7 +852,7 @@ private struct AddressNavButton: View {
                 .foregroundStyle(
                     isEnabled
                         ? (isHovered ? Color.primary : Color.secondary)
-                        : Color.secondary.opacity(0.32)
+                        : Color.secondary.opacity(0.48)
                 )
                 .frame(width: 26, height: 26)
                 .contentShape(Circle())
@@ -917,7 +940,7 @@ private struct SafariAddressField: View {
                         if isEditing && text.isEmpty {
                             Text(placeholder)
                                 .font(.system(size: 13))
-                                .foregroundStyle(.secondary.opacity(0.38))
+                                .foregroundStyle(.secondary.opacity(0.55))
                                 .lineLimit(1)
                                 .allowsHitTesting(false)
                         }
@@ -948,7 +971,7 @@ private struct SafariAddressField: View {
                         .foregroundStyle(
                             canReload
                                 ? (isReloadHovered ? Color.primary : Color.secondary)
-                                : Color.secondary.opacity(0.35)
+                                : Color.secondary.opacity(0.48)
                         )
                         .frame(width: 26, height: 26)
                         .contentShape(Circle())
@@ -1112,6 +1135,7 @@ private struct AddressNSTextField: NSViewRepresentable {
 private struct WindowCloseObserver: NSViewRepresentable {
     let vm: StudioViewModel
     let isFullWindowOverlay: Bool
+    let shouldCollapseSidebar: Bool
 
     func makeCoordinator() -> WindowDelegateProxy {
         WindowDelegateProxy(vm: vm)
@@ -1120,9 +1144,12 @@ private struct WindowCloseObserver: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = NSView(frame: .zero)
         let overlayActive = isFullWindowOverlay
+        let shouldCollapse = shouldCollapseSidebar
+        let proxy = context.coordinator
         DispatchQueue.main.async {
-            attach(to: view.window, proxy: context.coordinator)
+            attach(to: view.window, proxy: proxy)
             applyTitlebarStyle(to: view.window, overlayActive: overlayActive)
+            syncSidebarCollapse(in: view.window, shouldCollapse: shouldCollapse, proxy: proxy)
         }
         return view
     }
@@ -1130,10 +1157,76 @@ private struct WindowCloseObserver: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.vm = vm
         let overlayActive = isFullWindowOverlay
+        let shouldCollapse = shouldCollapseSidebar
+        let proxy = context.coordinator
         DispatchQueue.main.async {
-            attach(to: nsView.window, proxy: context.coordinator)
+            attach(to: nsView.window, proxy: proxy)
             applyTitlebarStyle(to: nsView.window, overlayActive: overlayActive)
+            syncSidebarCollapse(in: nsView.window, shouldCollapse: shouldCollapse, proxy: proxy)
         }
+    }
+
+    @MainActor
+    private func syncSidebarCollapse(in window: NSWindow?, shouldCollapse: Bool, proxy: WindowDelegateProxy) {
+        guard let window, shouldCollapse != proxy.lastShouldCollapseSidebar else { return }
+        proxy.lastShouldCollapseSidebar = shouldCollapse
+
+        guard let splitVC = findSplitViewController(in: window),
+              let sidebarItem = splitVC.splitViewItems.first(where: { $0.behavior == .sidebar })
+                ?? splitVC.splitViewItems.first else {
+            return
+        }
+
+        if shouldCollapse {
+            proxy.sidebarWasCollapsedBeforeOverlay = sidebarItem.isCollapsed
+            if !sidebarItem.isCollapsed {
+                splitVC.toggleSidebar(nil)
+            }
+        } else {
+            if !proxy.sidebarWasCollapsedBeforeOverlay && sidebarItem.isCollapsed {
+                splitVC.toggleSidebar(nil)
+            }
+        }
+    }
+
+    @MainActor
+    private func findSplitViewController(in window: NSWindow) -> NSSplitViewController? {
+        if let rootVC = window.contentViewController,
+           let found = findSplitVC(in: rootVC) {
+            return found
+        }
+        if let rootView = window.contentView {
+            return findSplitVC(in: rootView)
+        }
+        return nil
+    }
+
+    @MainActor
+    private func findSplitVC(in controller: NSViewController) -> NSSplitViewController? {
+        if let split = controller as? NSSplitViewController, split.splitViewItems.count >= 2 {
+            return split
+        }
+        for child in controller.children {
+            if let found = findSplitVC(in: child) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    @MainActor
+    private func findSplitVC(in view: NSView) -> NSSplitViewController? {
+        if let splitView = view as? NSSplitView,
+           let splitVC = splitView.delegate as? NSSplitViewController,
+           splitVC.splitViewItems.count >= 2 {
+            return splitVC
+        }
+        for subview in view.subviews {
+            if let found = findSplitVC(in: subview) {
+                return found
+            }
+        }
+        return nil
     }
 
     private func applyTitlebarStyle(to window: NSWindow?, overlayActive: Bool) {
@@ -1162,6 +1255,8 @@ private struct WindowCloseObserver: NSViewRepresentable {
 private final class WindowDelegateProxy: NSObject, NSWindowDelegate {
     var vm: StudioViewModel
     weak var previousDelegate: NSWindowDelegate?
+    var lastShouldCollapseSidebar: Bool = false
+    var sidebarWasCollapsedBeforeOverlay: Bool = false
 
     init(vm: StudioViewModel) {
         self.vm = vm

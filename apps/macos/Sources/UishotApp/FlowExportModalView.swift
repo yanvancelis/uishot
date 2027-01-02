@@ -292,7 +292,7 @@ struct FlowExportTabView: View {
         VStack(spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.black.opacity(0.38))
+                    .fill(Color.uishotMediaWell)
 
                 FlowGifPlayerView(
                     session: session,
@@ -315,7 +315,7 @@ struct FlowExportTabView: View {
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+                    .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -328,10 +328,10 @@ struct FlowExportTabView: View {
                 } label: {
                     Image(systemName: previewIsPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.uishotInk)
                         .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.white.opacity(0.12)))
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75))
+                        .background(Circle().fill(Color.uishotSubtleFill))
+                        .overlay(Circle().strokeBorder(Color.uishotBorderStrong, lineWidth: 0.75))
                 }
                 .buttonStyle(.plain)
                 .help(previewIsPlaying ? "Pausar preview" : "Reproduzir preview")
@@ -347,13 +347,13 @@ struct FlowExportTabView: View {
 
                 Text("\(FlowExporter.formatTimecode(previewPlayhead)) / \(FlowExporter.formatTimecode(effectiveTrimRange.upperBound))")
                     .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.68))
+                    .foregroundStyle(Color.uishotInkSecondary)
                     .fixedSize()
             }
             .padding(.horizontal, 12)
             .frame(height: 38)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.uishotSubtleFill))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
 
             HStack(spacing: 6) {
                 if selectedFormat != .zip {
@@ -378,7 +378,7 @@ struct FlowExportTabView: View {
         .padding(14)
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color.black.opacity(0.24))
+                .fill(Color.uishotPanelFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .fill(.ultraThinMaterial)
@@ -388,7 +388,7 @@ struct FlowExportTabView: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
         )
         .shadow(color: .black.opacity(0.24), radius: 18, y: 6)
     }
@@ -401,16 +401,16 @@ struct FlowExportTabView: View {
                 .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                 .lineLimit(1)
         }
-        .foregroundStyle(accent ? Color.uishotBrand : .white.opacity(0.76))
+        .foregroundStyle(accent ? Color.uishotAccent : Color.uishotInkSecondary)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(
             Capsule(style: .continuous)
-                .fill(accent ? Color.uishotBrand.opacity(0.16) : Color.white.opacity(0.08))
+                .fill(accent ? Color.uishotBrand.opacity(0.16) : Color.uishotSubtleFill)
         )
         .overlay(
             Capsule(style: .continuous)
-                .strokeBorder(accent ? Color.uishotBrand.opacity(0.38) : Color.white.opacity(0.10), lineWidth: 0.75)
+                .strokeBorder(accent ? Color.uishotBrand.opacity(0.38) : Color.uishotBorder, lineWidth: 0.75)
         )
     }
 
@@ -438,7 +438,7 @@ struct FlowExportTabView: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color.black.opacity(0.24))
+                .fill(Color.uishotPanelFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .fill(.ultraThinMaterial)
@@ -448,7 +448,7 @@ struct FlowExportTabView: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                .strokeBorder(Color.uishotBorder, lineWidth: 0.75)
         )
         .shadow(color: .black.opacity(0.24), radius: 18, y: 6)
     }
@@ -485,19 +485,19 @@ struct FlowExportTabView: View {
                 if let subtitle {
                     Text(subtitle)
                         .font(.system(size: 10, weight: .medium).monospacedDigit())
-                        .foregroundStyle(isSelected ? .white.opacity(0.82) : .white.opacity(0.45))
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.uishotInkMuted)
                 }
             }
-            .foregroundStyle(.white.opacity(isSelected ? 1.0 : 0.76))
+            .foregroundStyle(isSelected ? .white : Color.uishotInkSecondary)
             .padding(.horizontal, 10)
             .frame(height: 28)
             .background(
                 Capsule(style: .continuous)
-                    .fill(isSelected ? Color.uishotBrand : Color.white.opacity(0.07))
+                    .fill(isSelected ? Color.uishotBrand : Color.uishotSubtleFill)
             )
             .overlay(
                 Capsule(style: .continuous)
-                    .strokeBorder(isSelected ? Color.white.opacity(0.22) : Color.white.opacity(0.11), lineWidth: 0.75)
+                    .strokeBorder(isSelected ? Color.white.opacity(0.22) : Color.uishotBorder, lineWidth: 0.75)
             )
             .contentShape(Capsule())
         }
@@ -518,7 +518,7 @@ struct FlowExportTabView: View {
                     } label: {
                         Text(fmt.label)
                             .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? .white : .white.opacity(0.68))
+                            .foregroundStyle(isSelected ? .white : Color.uishotInkSecondary)
                             .frame(maxWidth: .infinity)
                             .frame(height: 28)
                             .background {
@@ -534,8 +534,8 @@ struct FlowExportTabView: View {
                 }
             }
             .padding(3)
-            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.08)))
-            .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75))
+            .background(Capsule(style: .continuous).fill(Color.uishotSubtleFill))
+            .overlay(Capsule(style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
         }
     }
 
@@ -547,20 +547,20 @@ struct FlowExportTabView: View {
                 TextField("uishot-fluxo", text: $filenameDraft)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.uishotInk)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
 
                 Text(".\(selectedFormat.fileExtension)")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Color.uishotInkSecondary)
                     .padding(.horizontal, 10)
                     .frame(maxHeight: .infinity)
-                    .background(Color.white.opacity(0.06))
+                    .background(Color.uishotSubtleFill)
             }
             .frame(height: 32)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.06)))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.uishotSubtleFill))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
         }
     }
 
@@ -589,7 +589,7 @@ struct FlowExportTabView: View {
 
             Text(exportPreset.tooltip)
                 .font(.system(size: 10.5))
-                .foregroundStyle(.white.opacity(0.52))
+                .foregroundStyle(Color.uishotInkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -603,7 +603,7 @@ struct FlowExportTabView: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Codec")
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.65))
+                            .foregroundStyle(Color.uishotInkSecondary)
 
                         HStack(spacing: 4) {
                             ForEach(FlowVideoCodec.allCases) { codec in
@@ -613,12 +613,12 @@ struct FlowExportTabView: View {
                                 } label: {
                                     Text(codec.shortLabel)
                                         .font(.system(size: 11, weight: active ? .semibold : .medium))
-                                        .foregroundStyle(.white.opacity(active ? 1.0 : 0.70))
+                                        .foregroundStyle(active ? .white : Color.uishotInkSecondary)
                                         .frame(maxWidth: .infinity)
                                         .frame(height: 26)
                                         .background(
                                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .fill(active ? Color.uishotBrand : Color.white.opacity(0.06))
+                                                .fill(active ? Color.uishotBrand : Color.uishotSubtleFill)
                                         )
                                 }
                                 .buttonStyle(.plain)
@@ -627,17 +627,17 @@ struct FlowExportTabView: View {
                         }
                         Text(exportOptions.codec.subtitle)
                             .font(.system(size: 10))
-                            .foregroundStyle(.white.opacity(0.45))
+                            .foregroundStyle(Color.uishotInkMuted)
                     }
 
                     HStack {
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Fast Start para Web")
                                 .font(.system(size: 12))
-                                .foregroundStyle(.white.opacity(0.88))
+                                .foregroundStyle(Color.uishotInk)
                             Text("Começa a tocar antes de baixar tudo")
                                 .font(.system(size: 10))
-                                .foregroundStyle(.white.opacity(0.46))
+                                .foregroundStyle(Color.uishotInkMuted)
                         }
                         Spacer()
                         Toggle("", isOn: $exportOptions.optimizeForWeb)
@@ -652,7 +652,7 @@ struct FlowExportTabView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Resolução máxima")
                                 .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.60))
+                                .foregroundStyle(Color.uishotInkSecondary)
                             HStack(spacing: 3) {
                                 ForEach(ExportResolutionOption.all) { opt in
                                     let active = exportOptions.customMaxWidth == opt.maxWidth
@@ -661,12 +661,12 @@ struct FlowExportTabView: View {
                                     }
                                     .buttonStyle(.plain)
                                     .font(.system(size: 10, weight: active ? .semibold : .medium))
-                                    .foregroundStyle(.white.opacity(active ? 1.0 : 0.72))
+                                    .foregroundStyle(active ? .white : Color.uishotInkSecondary)
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 22)
                                     .background(
                                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(active ? Color.uishotBrand : Color.white.opacity(0.06))
+                                            .fill(active ? Color.uishotBrand : Color.uishotSubtleFill)
                                     )
                                 }
                             }
@@ -675,7 +675,7 @@ struct FlowExportTabView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Quadros por segundo (FPS)")
                                 .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.60))
+                                .foregroundStyle(Color.uishotInkSecondary)
                             HStack(spacing: 3) {
                                 ForEach(ExportFpsOption.all) { opt in
                                     let active = exportOptions.customFps == opt.fps
@@ -684,12 +684,12 @@ struct FlowExportTabView: View {
                                     }
                                     .buttonStyle(.plain)
                                     .font(.system(size: 10, weight: active ? .semibold : .medium).monospacedDigit())
-                                    .foregroundStyle(.white.opacity(active ? 1.0 : 0.72))
+                                    .foregroundStyle(active ? .white : Color.uishotInkSecondary)
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 22)
                                     .background(
                                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(active ? Color.uishotBrand : Color.white.opacity(0.06))
+                                            .fill(active ? Color.uishotBrand : Color.uishotSubtleFill)
                                     )
                                 }
                             }
@@ -699,13 +699,13 @@ struct FlowExportTabView: View {
                 } label: {
                     Text("Ajuste fino de resolução e FPS")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.76))
+                        .foregroundStyle(Color.uishotInkSecondary)
                 }
-                .tint(.white.opacity(0.6))
+                .tint(Color.uishotInkSecondary)
             }
             .padding(11)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.055)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.uishotCardFill))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
         }
     }
 
@@ -729,7 +729,7 @@ struct FlowExportTabView: View {
                 HStack {
                     Label("Ponteiro do mouse", systemImage: "cursorarrow.motionlines")
                         .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.88))
+                        .foregroundStyle(Color.uishotInk)
                     Spacer()
                     Toggle(
                         "",
@@ -744,8 +744,8 @@ struct FlowExportTabView: View {
                 }
             }
             .padding(11)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.055)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.uishotCardFill))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
         }
     }
 
@@ -753,54 +753,54 @@ struct FlowExportTabView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("Origem")
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Color.uishotInkSecondary)
                 Spacer()
                 Text(selectedSegmentNumber.map { "Trecho \($0)" } ?? "Versão principal")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.88))
+                    .foregroundStyle(Color.uishotInk)
             }
             HStack {
                 Text("Intervalo")
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Color.uishotInkSecondary)
                 Spacer()
                 Text("\(FlowExporter.formatTimecode(effectiveTrimRange.lowerBound)) → \(FlowExporter.formatTimecode(effectiveTrimRange.upperBound))")
                     .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.88))
+                    .foregroundStyle(Color.uishotInk)
             }
             HStack {
                 Text("Trechos removidos")
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Color.uishotInkSecondary)
                 Spacer()
                 Text("\(effectiveRemovedCount)")
                     .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.88))
+                    .foregroundStyle(Color.uishotInk)
             }
             HStack {
                 Text("Velocidade")
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Color.uishotInkSecondary)
                 Spacer()
                 Text(speedLabel)
                     .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.88))
+                    .foregroundStyle(Color.uishotInk)
             }
         }
         .font(.system(size: 11))
         .padding(11)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.045)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.uishotCardFill))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.uishotBorder, lineWidth: 0.75))
     }
 
     private func sectionLabel(_ title: String) -> some View {
         Text(title)
             .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.white.opacity(0.62))
+            .foregroundStyle(Color.uishotInkSecondary)
     }
 
     private func toggleRow(_ title: String, icon: String, isOn: Binding<Bool>) -> some View {
         HStack {
             Label(title, systemImage: icon)
                 .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.88))
+                .foregroundStyle(Color.uishotInk)
             Spacer()
             Toggle("", isOn: isOn)
                 .labelsHidden()
@@ -822,7 +822,7 @@ struct FlowExportTabView: View {
                     Text("Compartilhar…")
                         .font(.system(size: 12, weight: .medium))
                 }
-                .foregroundStyle(.white.opacity(0.90))
+                .foregroundStyle(Color.uishotInk)
                 .padding(.horizontal, 12)
                 .frame(height: 36)
                 .modifier(FlowGlassCapsuleModifier(isInteractive: true))
@@ -841,7 +841,7 @@ struct FlowExportTabView: View {
                         Text(selectedFormat == .gif ? "Copiar GIF" : "Copiar MP4")
                             .font(.system(size: 12, weight: .medium))
                     }
-                    .foregroundStyle(.white.opacity(0.90))
+                    .foregroundStyle(Color.uishotInk)
                     .padding(.horizontal, 12)
                     .frame(height: 36)
                     .modifier(FlowGlassCapsuleModifier(isInteractive: true))
@@ -863,7 +863,7 @@ struct FlowExportTabView: View {
                     }
                     Text(busyLabel)
                         .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.88))
+                        .foregroundStyle(Color.uishotInk)
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 36)
@@ -913,7 +913,7 @@ struct FlowExportTabView: View {
                             Text("Salvar na sessão")
                                 .font(.system(size: 12, weight: .medium))
                         }
-                        .foregroundStyle(.white.opacity(0.92))
+                        .foregroundStyle(Color.uishotInk)
                         .padding(.horizontal, 12)
                         .frame(height: 36)
                         .modifier(FlowGlassCapsuleModifier(isInteractive: true))
@@ -960,21 +960,21 @@ struct ExportUsageProfileCard: View {
             HStack(spacing: 8) {
                 Image(systemName: preset.iconName)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(isSelected ? .white : .white.opacity(0.75))
+                    .foregroundStyle(isSelected ? .white : Color.uishotInkSecondary)
                     .frame(width: 24, height: 24)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(isSelected ? Color.white.opacity(0.18) : Color.white.opacity(0.08))
+                            .fill(isSelected ? Color.white.opacity(0.18) : Color.uishotSubtleFill)
                     )
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(preset.label)
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(isSelected ? 1.0 : 0.90))
+                        .foregroundStyle(isSelected ? .white : Color.uishotInk)
                         .lineLimit(1)
                     Text(preset.badgeText)
                         .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.white.opacity(isSelected ? 0.85 : 0.50))
+                        .foregroundStyle(isSelected ? .white.opacity(0.85) : Color.uishotInkMuted)
                         .lineLimit(1)
                 }
 
@@ -987,13 +987,13 @@ struct ExportUsageProfileCard: View {
                     .fill(
                         isSelected
                             ? Color.uishotBrand
-                            : Color.white.opacity(isHovered ? 0.10 : 0.055)
+                            : (isHovered ? Color.uishotCardHoverFill : Color.uishotCardFill)
                     )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
-                        isSelected ? Color.white.opacity(0.24) : Color.white.opacity(0.10),
+                        isSelected ? Color.white.opacity(0.24) : Color.uishotBorder,
                         lineWidth: 0.75
                     )
             )
